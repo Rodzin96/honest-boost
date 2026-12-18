@@ -1592,13 +1592,24 @@ function aiProviders() {
   // NVIDIA NIM (build.nvidia.com): principal. Termos de prototipacao,
   // por isso o Groq fica de reserva automatica se ela limitar/cair.
   if ((process.env.NVIDIA_API_KEY || '').trim()) {
-    providers.push({
-      name: 'nvidia',
-      url: 'https://integrate.api.nvidia.com/v1/chat/completions',
-      apiKey: process.env.NVIDIA_API_KEY.trim(),
-      model: (process.env.NVIDIA_MODEL || '').trim() || 'nvidia/nemotron-3.5-lightning-30b-a3b',
-      extraBody: {},
-    });
+    // Mesma chave, vários modelos em fallback: se um modelo estiver fora do
+    // ar, sem endpoint gratuito para a conta ou só devolver reasoning vazio,
+    // o próximo assume. Ids conferidos no catálogo público /v1/models.
+    const nvidiaModels = [
+      (process.env.NVIDIA_MODEL || '').trim(),
+      'nvidia/nemotron-3.5-lightning-30b-a3b',
+      'z-ai/glm-5.3-flash',
+      'google/gemma-3-12b-it',
+    ].filter((m, i, arr) => m && arr.indexOf(m) === i);
+    for (const model of nvidiaModels) {
+      providers.push({
+        name: 'nvidia',
+        url: 'https://integrate.api.nvidia.com/v1/chat/completions',
+        apiKey: process.env.NVIDIA_API_KEY.trim(),
+        model,
+        extraBody: {},
+      });
+    }
   }
   if ((process.env.GROQ_API_KEY || '').trim()) {
     providers.push({
@@ -1748,14 +1759,21 @@ function serializeAiContext(context) {
 
 function extractAiText(payload) {
   const choice = payload && Array.isArray(payload.choices) ? payload.choices[0] : null;
-  const content = choice && choice.message ? choice.message.content : null;
-  if (typeof content === 'string') return content.trim();
+  const message = choice && choice.message ? choice.message : null;
+  const content = message ? message.content : null;
+  if (typeof content === 'string' && content.trim()) return content.trim();
   if (Array.isArray(content)) {
-    return content
+    const joined = content
       .map((part) => (part && typeof part.text === 'string' ? part.text : ''))
       .join('')
       .trim();
+    if (joined) return joined;
   }
+  // Modelos reasoning (ex.: Nemotron) podem gastar o max_tokens pensando e
+  // devolver content vazio com tudo em reasoning_content. Como último
+  // recurso, aproveita esse texto em vez de declarar a IA indisponível.
+  const reasoning = message ? (message.reasoning_content || message.reasoning) : null;
+  if (typeof reasoning === 'string' && reasoning.trim()) return reasoning.trim();
   return '';
 }
 
@@ -1779,25 +1797,31 @@ async function callAiProviders(messages, maxTokens) {
         body: JSON.stringify({
           model: provider.model,
           messages: [{ role: 'system', content: AI_SYSTEM_PROMPT }, ...messages],
-          max_tokens: maxTokens,
+          // Piso alto: modelo reasoning consome tokens pensando antes de
+          // responder; teto baixo = content vazio e ai_unavailable.
+          max_tokens: Math.max(maxTokens || 0, 1500),
           temperature: 0.3,
           ...provider.extraBody,
         }),
       });
       if (!response.ok) {
-        console.warn(`AI provider ${provider.name} HTTP ${response.status} (${Date.now() - startedAt}ms), tentando próximo`);
+        // Corpo de erro curto p/ diagnóstico nos logs (sem segredos: a chave
+        // vai no header, nunca ecoada pelo provedor).
+        const errBody = (await response.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
+        console.warn(`AI provider ${provider.name}/${provider.model} HTTP ${response.status} (${Date.now() - startedAt}ms): ${errBody} — tentando próximo`);
         continue;
       }
       const payload = await response.json().catch(() => null);
       const text = extractAiText(payload);
       if (!text) {
-        console.warn(`AI provider ${provider.name} retornou vazio (${Date.now() - startedAt}ms), tentando próximo`);
+        const finish = payload && payload.choices && payload.choices[0] ? payload.choices[0].finish_reason : null;
+        console.warn(`AI provider ${provider.name}/${provider.model} retornou vazio finish=${finish} (${Date.now() - startedAt}ms), tentando próximo`);
         continue;
       }
       return { text, provider: provider.name, model: provider.model };
     } catch (err) {
       const reason = err && err.name === 'AbortError' ? 'timeout' : 'erro de rede';
-      console.warn(`AI provider ${provider.name} ${reason} (${Date.now() - startedAt}ms), tentando próximo`);
+      console.warn(`AI provider ${provider.name}/${provider.model} ${reason} (${Date.now() - startedAt}ms), tentando próximo`);
     } finally {
       clearTimeout(timer);
     }
