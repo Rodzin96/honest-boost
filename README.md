@@ -1,16 +1,127 @@
-# Honest Boost — Otimizador de Windows + plataforma de licenças
+<div align="center">
 
-Monorepo com o **site + backend de licenças/pagamentos** (Express + PostgreSQL) e o
-**aplicativo desktop** (Electron) — o otimizador profissional de Windows.
+<img src="public/logo.svg" alt="Honest Boost" width="120" />
 
-- Site e checkout em `public/` (landing, planos, checkout Pix/cartão, login, dashboard do cliente, `/admin`)
-- API Express em `server.js` (`/api/*`, webhooks Stripe/InfinitePay, licenças vitalícias `HB-…`, keys de ativação `hb_…`)
-- App desktop em `desktop/` (Electron + NSIS, auto-update via GitHub Releases)
+# Honest Boost
 
-> Não há período de teste: os planos são de **pagamento único** (Básico 1 PC, Pro 3 PCs).
-> A chave entregue na compra (`HB-…`, vitalícia) **ativa direto no app**, sem criar conta.
+### Seu Windows. Sem freio.
 
-## Início rápido (dev local)
+Otimizador de Windows com interface cinematográfica, otimizações validadas
+para o Windows em português e um botão **Desfazer** sempre visível.
+
+[![Versão](https://img.shields.io/badge/vers%C3%A3o-2.2.0-2563EB)](#releases-e-atualiza%C3%A7%C3%A3o-autom%C3%A1tica)
+[![Plataforma](https://img.shields.io/badge/plataforma-Windows-2563EB)](#o-que-%C3%A9)
+[![Licença](https://img.shields.io/badge/licen%C3%A7a-vital%C3%ADcia%20(pagamento%20%C3%BAnico)-2563EB)](#planos)
+
+**[Site oficial](https://honest-boost.onrender.com)** · [Planos](https://honest-boost.onrender.com/planos.html) · [Suporte](mailto:contatohonestboost@gmail.com)
+
+</div>
+
+---
+
+## O que é
+
+O **Honest Boost** é um otimizador de Windows formado por duas partes que
+trabalham juntas:
+
+- **Aplicativo desktop** (Electron) — onde as otimizações acontecem: presets,
+  limpeza, monitor de sistema, gerenciador de serviços, assistente de IA e
+  muito mais, numa interface escura de palco cinematográfico.
+- **Site + backend** (Express + PostgreSQL, hospedado no Render) — landing,
+  planos, checkout via **Pix** (InfinitePay) ou **cartão** (Stripe), contas,
+  dashboard do cliente e a plataforma de licenças.
+
+A compra gera uma licença vitalícia `HB-…` que **ativa direto no app**, sem
+precisar criar conta. Quem preferir pode criar conta com o e-mail da compra e
+gerenciar dispositivos e chaves `hb_…` pelo dashboard.
+
+## Planos
+
+Pagamento **único**, sem mensalidade e sem período de teste:
+
+| Plano | Preço | PCs | Ideal para |
+|---|---|---|---|
+| **Básico** | R$ 47 | 1 | Quem joga e trabalha num PC só |
+| **Pro** | R$ 97 (vitalício) | até 3 | Quem tem mais de uma máquina |
+
+Preços e recursos vivem em `src/products.js` — fonte única lida pelo site,
+pelo checkout e pelo backend.
+
+## Recursos
+
+### Otimização de verdade, reversível
+
+- **33 otimizações validadas e corrigidas para o Windows pt-BR** — cada
+  receita foi conferida (registro, serviços, comandos, reversão e detecção de
+  estado) contra a saída localizada do Windows, não só a em inglês.
+- **Desfazer visível e encadeado** — toda alteração entra numa pilha de
+  reversão (com `Ctrl+Z` e "reverter até aqui"). Nada é caminho sem volta.
+- **Presets, Auto-Boost por jogo e Modo Torneio** — perfis que aplicam quando
+  o jogo abre e restauram quando ele fecha.
+- **Benchmark antes/depois** — meça o efeito no seu PC em vez de acreditar em
+  promessa.
+
+### Limpeza e memória
+
+- **Limpeza completa** — 32 itens em 4 grupos, mapa de disco, arquivos grandes
+  e duplicados, limpeza agendada.
+- **Aba de RAM medida** — uso, standby cache e commit reais; liberar standby,
+  trim de processos ociosos, clipboard e Lixeira, sempre com o resultado em
+  MB medido antes/depois.
+
+### Controle do sistema
+
+- **Gerenciador de serviços** — listar, buscar, iniciar/parar/reiniciar e
+  mudar o tipo de inicialização, com **37 serviços críticos do Windows
+  protegidos** por blocklist e tudo entrando no Desfazer.
+- **Monitor e telemetria ao vivo** — CPU, GPU, RAM, processos, inicialização
+  e saúde do SSD (SMART).
+- **Internet** — radar de ping, jitter/perda e ranking de DNS com troca e
+  restauração.
+- **Segurança e restauração** — Defender, reparo do sistema, debloat, snapshot
+  de registro e ponto de restauração do Windows.
+- **Controle de mídia local** — card "Tocando agora" via sessão de mídia do
+  Windows (Spotify, YouTube e outros players), sem login, com atalho global
+  e pausa automática em jogo (opcional).
+
+### Inteligência e conta
+
+- **Assistente de IA** — diagnóstico do sistema e chat dentro do app. A IA roda
+  por um **proxy no backend** autenticado pela licença: a chave do provedor
+  **nunca vai dentro do aplicativo**, e há cota diária por licença com
+  fallback entre provedores.
+- **Sincronização de configurações** na conta, entre os PCs da licença.
+- **Atualização automática** via GitHub Releases (`electron-updater`).
+
+## Honestidade como recurso
+
+O nome é o compromisso:
+
+- **Sem promessa de FPS garantido.** O ganho depende do hardware e do jogo; o
+  benchmark antes/depois existe para você medir no seu PC.
+- **Números reais ou nada.** Sensor ausente mostra `—`, nunca uma estimativa
+  disfarçada de medição.
+- **Reversível por padrão.** Otimização que não pode ser desfeita não entra no
+  catálogo.
+
+## Estrutura do repositório
+
+```
+server.js            # API + site (produção)
+server-dev.js        # espelho para dev local (SQLite)
+src/                 # db, keys, products, infinitepay, audit, middleware
+public/              # site estático (18 páginas) + js/
+desktop/             # app Electron (main, preload, renderer, src/)
+desktop/src/         # motor: catálogo, otimizações, RAM, serviços, mídia…
+desktop/dist/        # saída do instalador NSIS (ignorado no git)
+```
+
+**Stack:** Node.js · Express · PostgreSQL (Neon) · Electron ·
+electron-builder (NSIS) · Stripe · InfinitePay · Render.
+
+## Como rodar localmente
+
+### Site + backend
 
 ```bash
 npm install
@@ -18,115 +129,72 @@ npm start
 ```
 
 Abra `http://localhost:3000`. O schema do Postgres é criado sozinho no boot
-(`initSchema` + migrações `IF NOT EXISTS`); sem `DATABASE_URL`, rotas de dados
-retornam `database_not_ready`, mas o site estático e o `/health` funcionam.
+(`initSchema` + migrações `IF NOT EXISTS`); sem `DATABASE_URL`, as rotas de
+dados retornam `database_not_ready`, mas o site estático e o `/health`
+funcionam.
 
-Scripts úteis:
+Copie `.env.example` para `.env` e preencha **sem commitar valores reais**.
+As variáveis principais:
 
-| Comando | O que faz |
+| Variável | Uso |
 |---|---|
-| `npm start` | Sobe o servidor (`server.js`) |
-| `npm run dev` | Servidor com reload (`server-dev.js`, SQLite local — só dev) |
-| `npm run check` | Checagem de sintaxe (`server.js`, `desktop/*`) |
-
-## Variáveis de ambiente
-
-Copie `.env.example` para `.env`. As principais:
-
-| Var | Uso |
-|---|---|
-| `DATABASE_URL` | Postgres (Neon em produção). Sem ela, o app sobe mas sem dados |
+| `DATABASE_URL` | PostgreSQL (Neon em produção) |
 | `SESSION_SECRET` | Sessões web (obrigatória em produção) |
-| `PUBLIC_BASE_URL` | URLs de retorno do checkout/emails |
-| `HONEST_BOOST_API_BASE_URL` | Base que o Electron usa p/ validar chaves (padrão: produção Render) |
-| `STRIPE_SECRET` / `PAYMENT_WEBHOOK_SECRET` | Cartão (checkout + `POST /webhook`) |
-| `INFINITEPAY_HANDLE` | Pix (checkout + `POST /webhook/infinitepay`) |
-| `ADMIN_USER` / `ADMIN_PASS` | **Email válido** + senha 8+; cria/atualiza o admin no boot |
-| `SMTP_HOST/PORT/USER/PASS/FROM` | Email de licença/recuperação (sem isso, a chave aparece só na success page) |
-| `SMTP_HOST/PORT/USER/PASS/FROM` | Emails de licença e recuperação |
-| `VT_API_KEY` + `INSTALLER_SHA256` | Laudo VirusTotal inline em `/download.html` (atualizar o hash a cada release) |
+| `PUBLIC_BASE_URL` | URLs de retorno do checkout e dos e-mails |
+| `STRIPE_SECRET` / `PAYMENT_WEBHOOK_SECRET` | Cartão (checkout + webhook) |
+| `INFINITEPAY_HANDLE` | Pix (checkout + webhook) |
+| `ADMIN_USER` / `ADMIN_PASS` | Admin criado/atualizado no boot |
+| `SMTP_HOST/PORT/USER/PASS/FROM` | E-mails de verificação, licença e recuperação |
+| `NVIDIA_API_KEY` / `GROQ_API_KEY` | IA (opcionais; sem chave, a IA responde "não configurada") |
+| `VT_API_KEY` + `INSTALLER_SHA256` | Laudo VirusTotal na página de download |
 
-Preços e planos vivem em `src/products.js` (fonte única: site, checkout e backend leem dali).
-
-## Fluxo de compra (ponta a ponta)
-
-1. `POST /api/create-checkout-session` → Stripe (cartão) ou InfinitePay (Pix)
-2. Webhook (`/webhook` com assinatura / `/webhook/infinitepay` com reconfirmação + valor) marca o pedido `paid` e cria a licença `HB-…` (idempotente)
-3. `/checkout/success/:orderId` → `success.html` exibe a chave (polling de `/api/orders/:orderId`)
-4. A `HB-…` **ativa direto no app** (ponte em `/api/app/auth`); alternativamente o cliente cria conta com o email da compra → dashboard → gera `hb_…`
-5. Email com a chave é enviado se SMTP configurado (falha silenciosa de propósito — a success page é a fonte primária)
-
-## Licenças, keys e limite de máquinas
-
-- `licenses` (`HB-…`): vitalícias, criadas no webhook ou pelo admin (`POST /api/licenses`, formulário em `/admin`)
-- `api_keys` (`hb_…`): geradas no dashboard **só com licença ativa** (1 ano, teto = seats do plano)
-- `key_machines`: cada ativação registra o PC; `POST /api/app/auth` recusa além dos seats (`403 device_limit_reached`)
-- Cliente gerencia PCs em dashboard → Dispositivos; admin vê/remover tudo em `/admin` → Dispositivos
-- Admin é isento da trava (gera keys de suporte/teste) e emite `hb_` por email com validade à escolha (`POST /api/admin/keys`)
-
-## Acesso admin
-
-Defina `ADMIN_USER` (email válido!) e `ADMIN_PASS` no ambiente e reinicie — o
-boot provisiona o papel `admin`. Entre em `/login.html` e abra `/admin`
-(emissão de licenças/keys, listas, dispositivos).
-
-## App desktop (`desktop/`)
+### Aplicativo desktop
 
 ```bash
 cd desktop
 npm install
-npm start        # dev (janela Electron)
-npm run build:win  # instalador NSIS em dist/
+npm start            # janela Electron em modo dev
+npm.cmd run build:win  # instalador NSIS em dist/ (npm.cmd no PowerShell)
 ```
 
-- Catálogo de 33 otimizações validadas (`src/catalog.js`); telemetria em tempo real com coleta lenta em background (não trava a UI)
-- **Modo bloqueado**: sem licença válida, escrita exige ativação (leitura é livre)
-- Otimizações com `admin` pedem elevação (botão Admin relança elevado)
-- Login valida `POST /api/app/auth` (API base via `HONEST_BOOST_API_BASE_URL`); offline, usa a última verificação salva
+Sem licença válida o app abre em **modo de visualização**: leitura livre,
+escrita exige ativação. Otimizações que precisam de administrador pedem
+elevação explicitamente.
 
-## Releases e auto-update
+## Releases e atualização automática
 
-1. Suba `version` em `desktop/package.json`
-2. `git tag vX.Y.Z && git push origin vX.Y.Z`
-3. O workflow `.github/workflows/release.yml` compila o NSIS e publica na Release com `latest.yml` — o `electron-updater` encontra sozinho
+1. Suba `version` em `desktop/package.json`.
+2. Gere o instalador (`npm.cmd run build:win`).
+3. Publique a Release no GitHub com o `.exe`, o `.blockmap` e o
+   **`latest.yml`** — é ele que o `electron-updater` lê para detectar a nova
+   versão. Release sem assets ou marcada como draft/prerelease quebra o
+   auto-update.
+4. Atualize `INSTALLER_SHA256` no Render com o hash do novo instalador.
 
-Nunca crie a Release pela interface web sem assets: uma tag "latest" sem instalador quebra o auto-update. Sem assinatura de código, o SmartScreen avisa até o binário ganhar reputação.
+Sem assinatura de código, o SmartScreen pode avisar na primeira instalação
+até o binário ganhar reputação.
 
-## Deploy (Render)
+## Segurança
 
-Blueprint em `render.yaml` (`NODE_ENV=production`, `npm ci`, `npm start`, health check `/health`).
-**Nunca fixe `PORT`** nas env vars — o Render injeta a porta e o health check mira nela
-(foi a causa de um deploy `Timed out` aqui). `/health` responde 200 em ms mesmo
-com o banco acordando (orçamento de 3s para o `SELECT 1`).
+- **Verificação de e-mail** antes de herdar licença ou gerar chaves; contas
+  antigas são grandfathered.
+- **Chave cifrada no PC** via DPAPI (`safeStorage`) — nunca em texto puro e
+  nunca exibida na tela.
+- **Licença imposta no processo principal** do Electron, com graça offline
+  limitada; vagas de máquina transacionais com `machineId` obrigatório.
+- **Webhooks idempotentes** e revogação em reembolso/disputa.
+- **Admin só quando necessário**: o app pede elevação para o que exige e
+  confirma antes de qualquer ação destrutiva.
 
-## Endpoints principais
+## Suporte
 
-| Método/Rota | Acesso | Descrição |
-|---|---|---|
-| `GET /health` | público | Liveness + flag `db` |
-| `POST /api/register` / `/api/login` / `/api/logout` | público | Conta email+senha (sessão) |
-| `GET /api/me` | sessão | Usuário autenticado |
-| `POST /api/create-checkout-session` | público | Checkout Stripe/Pix |
-| `POST /webhook` | Stripe (assinatura) | Ativa pedido + licença |
-| `POST /webhook/infinitepay` | InfinitePay (reconfirmação) | Idem p/ Pix |
-| `GET /checkout/success/:orderId` | recibo (cookie) | Redireciona p/ success |
-| `GET /api/orders/:orderId` | dono/admin/recibo | Pedido + licença (polling) |
-| `POST /api/app/auth` | rate limit 20/min | **Ativação do app** (`hb_` e `HB-`), com seats |
-| `POST /api/licenses/verify` | público | Valida licença `HB-` |
-| `GET/POST /api/keys` · `DELETE /api/keys/:id` | sessão (+licença p/ criar) | Keys `hb_` do usuário |
-| `GET/DELETE /api/machines` | sessão (dono/admin) | Dispositivos por chave |
-| `GET /api/licenses` · `POST /api/licenses` | admin | Lista/emite `HB-` |
-| `GET /api/admin/users` · `GET/DELETE /api/admin/keys/:id` · `POST /api/admin/keys` · `GET /api/admin/machines` | admin | Operação/suporte |
-| `GET /api/download` | sessão | Metadados do instalador |
-| `GET /dashboard` · `GET /admin` | sessão / admin | Páginas autenticadas |
+- **Site:** https://honest-boost.onrender.com
+- **E-mail:** contatohonestboost@gmail.com
 
-## Estrutura
+## Licença
 
-```
-server.js            # API + site (produção)
-server-dev.js        # espelho p/ dev local (SQLite)
-src/                 # db, keys, products, infinitepay, audit, middleware
-public/              # site estático + js/ (hb, checkout, dashboard, admin...)
-desktop/             # app Electron (main, renderer, src/, package.json próprio)
-desktop/dist/        # saída do NSIS (ignorado no git)
-```
+Produto comercial. © Honest Boost — **todos os direitos reservados**.
+O código é disponibilizado neste repositório apenas para transparência;
+uso, cópia, modificação ou redistribuição sem autorização expressa do
+autor são proibidos. A licença de uso do aplicativo é a adquirida nos
+planos acima.
