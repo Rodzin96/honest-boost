@@ -147,15 +147,15 @@ const PS_SNAPSHOT = `
 $ErrorActionPreference = 'SilentlyContinue'
 ${PS_MEASURE_EXTRAS}
 $m = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory
-$osInfo = Get-CimInstance Win32_OperatingSystem
+# Win32_OperatingSystem levou >20s no PC de referência e só servia para o
+# total de RAM — que o Node já sabe (os.totalmem). Não consultar.
 # Contador ausente vira null (a UI mostra "-"), nunca zero inventado.
 function Prop($obj, $name) {
   if ($null -ne $obj -and $obj.PSObject.Properties[$name] -and $null -ne $obj.$name) { return [double]$obj.$name }
   return $null
 }
-$totalKB = Prop $osInfo 'TotalVisibleMemorySize'
 [pscustomobject]@{
-  totalBytes = if ($null -ne $totalKB) { $totalKB * 1024 } else { $null }
+  totalBytes = $null
   availableBytes = Prop $m 'AvailableBytes'
   standbyCoreBytes = Prop $m 'StandbyCacheCoreBytes'
   standbyNormalBytes = Prop $m 'StandbyCacheNormalPriorityBytes'
@@ -220,12 +220,17 @@ function normalizeSnapshot(raw, admin) {
 }
 
 let snapshotInFlight = null;
+let snapshotCache = null; // { at, admin, value }
 async function getMemorySnapshot({ admin = false, force = false } = {}) {
   if (!IS_WIN) return normalizeSnapshot(null, admin);
+  if (!force && snapshotCache && snapshotCache.admin === !!admin
+      && Date.now() - snapshotCache.at < 3000) {
+    return snapshotCache.value;
+  }
   if (snapshotInFlight && !force) return snapshotInFlight;
   const job = (async () => {
     try {
-      const raw = await runPsJson(PS_SNAPSHOT, { timeout: 25000, sta: true });
+      const raw = await runPsJson(PS_SNAPSHOT, { timeout: 15000, sta: true });
       return normalizeSnapshot(raw, admin);
     } catch {
       // Contador indisponível: devolve só o que o Node mede, resto null.
@@ -233,7 +238,11 @@ async function getMemorySnapshot({ admin = false, force = false } = {}) {
     }
   })();
   snapshotInFlight = job;
-  try { return await job; } finally { if (snapshotInFlight === job) snapshotInFlight = null; }
+  try {
+    const value = await job;
+    snapshotCache = { at: Date.now(), admin: !!admin, value };
+    return value;
+  } finally { if (snapshotInFlight === job) snapshotInFlight = null; }
 }
 
 // ===== Purge do standby cache (NtSetSystemInformation) =====

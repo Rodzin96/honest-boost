@@ -5,6 +5,7 @@
 // Lista apenas pacotes comprovadamente seguros de remover.
 // ============================================================
 const { execFile } = require('child_process');
+const scanCache = require('./scanCache');
 
 const SAFE_BLOATWARE_CATALOG = [
   { id: 'Microsoft.BingNews', name: 'Notícias da Microsoft', desc: 'Feed de notícias em segundo plano', category: 'Informação' },
@@ -47,9 +48,14 @@ async function scanBloatware() {
   if (process.platform !== 'win32') {
     return SAFE_BLOATWARE_CATALOG.map((item) => ({ ...item, installed: false }));
   }
+  // Cache 5min + SWR: trocar de aba (ou clicar num checkbox) não pode
+  // re-escanear os pacotes UWP toda vez.
+  return scanCache.cached('debloat:scan', 5 * 60 * 1000, _scanBloatwareNow);
+}
 
+async function _scanBloatwareNow() {
   const script = `Get-AppxPackage | Select-Object -ExpandProperty Name`;
-  const res = await runPs(script, 15000);
+  const res = await runPs(script, 20000);
 
   if (!res.ok) {
     return SAFE_BLOATWARE_CATALOG.map((item) => ({ ...item, installed: false }));
@@ -99,6 +105,7 @@ async function removeBloatware(packageIds) {
     }
   }
 
+  scanCache.invalidate('debloat:');
   return {
     ok: removedCount > 0,
     removed: removedCount,

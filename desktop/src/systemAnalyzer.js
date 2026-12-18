@@ -115,36 +115,38 @@ async function getRAMInfo() {
 
 // ==================== Storage ====================
 async function getStorageInfo() {
-  try {
-    const output = await cimCsv('Win32_LogicalDisk', 'DeviceID,Size,FreeSpace,FileSystem,VolumeName,DriveType');
-    const lines = output.split(/\r?\n/).filter(l => l.trim());
-    const drives = [];
-
-    for (let i = 1; i < lines.length; i++) {
-      const parts = lines[i].split(',');
-      if (parts.length >= 7) {
-        const total = parseInt(parts[2], 10) || 0;
-        const free = parseInt(parts[3], 10) || 0;
-        if (total > 0) {
-          drives.push({
-            letter: parts[1].trim(),
-            label: parts[6]?.trim() || '',
-            type: parts[5] == '3' ? 'HDD' : parts[5] == '4' ? 'Network' : 'SSD',
-            filesystem: parts[4]?.trim() || 'Unknown',
-            total,
-            free,
-            used: total - free,
-            totalGB: Math.round(total / 1024 / 1024 / 1024 * 10) / 10,
-            freeGB: Math.round(free / 1024 / 1024 / 1024 * 10) / 10,
-            usagePercent: total > 0 ? Math.round((total - free) / total * 100) : 0
-          });
-        }
-      }
-    }
+  // Win32_LogicalDisk estourou 20s no PC de referência (WMI lento com
+  // drives de rede/virtuais). fs.statfsSync lê o mesmo dado em <1ms por
+  // letra, sem spawn. Label/filesystem/tipo não vêm daqui: ficam vazios
+  // em vez de inventados (a UI já trata ausência).
+  const drives = [];
+  if (process.platform !== 'win32') {
+    try {
+      const st = fs.statfsSync('/');
+      const total = st.blocks * st.bsize;
+      const free = st.bavail * st.bsize;
+      if (total > 0) drives.push({ letter: '/', label: '', type: 'SSD', filesystem: '', total, free, used: total - free, totalGB: Math.round(total / 1073741824 * 10) / 10, freeGB: Math.round(free / 1073741824 * 10) / 10, usagePercent: Math.round((total - free) / total * 100) });
+    } catch {}
     return drives;
-  } catch {
-    return [];
   }
+  for (let c = 67; c <= 90; c++) { // C..Z
+    const letter = String.fromCharCode(c) + ':';
+    try {
+      const st = fs.statfsSync(letter + '\\');
+      const total = st.blocks * st.bsize;
+      const free = st.bavail * st.bsize;
+      if (total > 0) {
+        drives.push({
+          letter, label: '', type: 'SSD', filesystem: '',
+          total, free, used: total - free,
+          totalGB: Math.round(total / 1073741824 * 10) / 10,
+          freeGB: Math.round(free / 1073741824 * 10) / 10,
+          usagePercent: Math.round((total - free) / total * 100),
+        });
+      }
+    } catch { /* letra sem drive */ }
+  }
+  return drives;
 }
 
 // ==================== Monitor ====================
@@ -238,11 +240,21 @@ async function getMouseAcceleration() {
 // concorrentes compartilham a mesma Promise — sem cache de resultado, para não
 // devolver status desatualizado depois de aplicar uma otimização.
 let _scanInFlight = null;
+let _scanCache = null; // { at, value }
+// Hardware não muda em segundos: cache de 60s (o dedupe de concorrentes já
+// existia). Quem aplica otimização invalida via invalidateSystemScan() no
+// main, então status pós-apply continua fresco.
 function fullSystemScan() {
+  if (_scanCache && Date.now() - _scanCache.at < 60000) {
+    return Promise.resolve(_scanCache.value);
+  }
   if (_scanInFlight) return _scanInFlight;
-  _scanInFlight = _fullSystemScan().finally(() => { _scanInFlight = null; });
+  _scanInFlight = _fullSystemScan()
+    .then((value) => { _scanCache = { at: Date.now(), value }; return value; })
+    .finally(() => { _scanInFlight = null; });
   return _scanInFlight;
 }
+function invalidateSystemScan() { _scanCache = null; }
 
 async function _fullSystemScan() {
   const [
@@ -868,6 +880,7 @@ module.exports = {
   getGameDVRStatus,
   getMouseAcceleration,
   fullSystemScan,
+  invalidateSystemScan,
   scanGames,
   cleanItem,
   classifyCleanItem,

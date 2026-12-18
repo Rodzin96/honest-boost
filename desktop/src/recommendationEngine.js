@@ -63,11 +63,25 @@ async function getCatalog() {
     status: await computeStatus(recipe, system)
   });
 
-  const recommended = [];
-  const optional = [];
-
-  for (const recipe of catalog.RECOMMENDED) recommended.push(await withStatus(recipe));
-  for (const recipe of catalog.OPTIONAL) optional.push(await withStatus(recipe));
+  // Status em paralelo com teto de concorrência: sequencial, 33 receitas
+  // somavam dezenas de spawns (reg/sc/winget) um atrás do outro e o
+  // dashboard ficava em "ESCANEANDO CATÁLOGO…" por muitos segundos.
+  const mapLimit = async (list, limit, fn) => {
+    const out = new Array(list.length);
+    let next = 0;
+    const workers = Array.from({ length: Math.min(limit, list.length) }, async () => {
+      while (next < list.length) {
+        const i = next++;
+        out[i] = await fn(list[i]);
+      }
+    });
+    await Promise.all(workers);
+    return out;
+  };
+  const [recommended, optional] = await Promise.all([
+    mapLimit(catalog.RECOMMENDED, 8, withStatus),
+    mapLimit(catalog.OPTIONAL, 8, withStatus),
+  ]);
 
   const countApplied = (list) => list.filter(i => i.status.level === 'APPLIED').length;
 

@@ -9,6 +9,7 @@
 // ============================================================
 const path = require('path');
 const { execFile } = require('child_process');
+const scanCache = require('./scanCache');
 
 const POWERSHELL = process.env.SystemRoot
   ? path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
@@ -39,6 +40,10 @@ async function getDiskHealth() {
   if (process.platform !== 'win32') {
     return { ok: false, error: 'Saúde SMART disponível apenas no Windows.', disks: [] };
   }
+  return scanCache.cached('disk:health', 5 * 60 * 1000, _getDiskHealthNow);
+}
+
+async function _getDiskHealthNow() {
   // Get-StorageReliabilityCounter exige elevação em algumas máquinas;
   // sem admin ele pode vir vazio — os campos viram null, sem inventar.
   const script = [
@@ -65,7 +70,7 @@ async function getDiskHealth() {
     '} | ConvertTo-Json -Depth 3',
   ].join('\n');
   try {
-    const rows = await runPsJson(script, 45000);
+    const rows = await runPsJson(script, 25000);
     const disks = rows.map((r) => {
       const wear = numOrNull(r.Wear);
       return {
@@ -115,6 +120,10 @@ async function getGpuDriverInfo() {
   if (process.platform !== 'win32') {
     return { ok: false, error: 'Driver de GPU disponível apenas no Windows.', gpus: [] };
   }
+  return scanCache.cached('gpu:driver', 10 * 60 * 1000, _getGpuDriverInfoNow);
+}
+
+async function _getGpuDriverInfoNow() {
   const script = [
     '$ErrorActionPreference = "SilentlyContinue"',
     'Get-CimInstance Win32_VideoController | ForEach-Object {',
@@ -129,7 +138,7 @@ async function getGpuDriverInfo() {
     '} | ConvertTo-Json -Depth 3',
   ].join('\n');
   try {
-    const rows = await runPsJson(script, 30000);
+    const rows = await runPsJson(script, 20000);
     const now = Date.now();
     const gpus = rows.map((r) => {
       const name = strOrNull(r.Name);

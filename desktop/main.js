@@ -32,6 +32,17 @@ const netTools = require('./src/netTools');
 const mediaControl = require('./src/mediaControl');
 const servicesManager = require('./src/servicesManager');
 const memoryPanel = require('./src/memoryPanel');
+const scanCache = require('./src/scanCache');
+
+// Catálogo/diagnóstico em cache (scanCache): aba abre na hora com o dado
+// fresco; qualquer mutação invalida para o status pós-apply ser real.
+function invalidateCatalog() {
+  scanCache.invalidate('catalog:');
+  scanCache.invalidate('system:diagnostic');
+  scanCache.invalidate('recovery:status');
+  scanCache.invalidate('system:power-plan');
+  try { systemAnalyzer.invalidateSystemScan(); } catch {}
+}
 
 let mainWindow = null;
 const POWERCFG = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'powercfg.exe');
@@ -671,7 +682,8 @@ ipcMain.handle('notify', (event, { title, body }) => {
 // Diagnóstico completo
 ipcMain.handle('system:diagnostic', async () => {
   try {
-    const diagnostic = await systemAnalyzer.fullSystemScan();
+    const diagnostic = await scanCache.cached('system:diagnostic', 60000,
+      () => systemAnalyzer.fullSystemScan());
     return { ok: true, diagnostic };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -681,7 +693,8 @@ ipcMain.handle('system:diagnostic', async () => {
 // Catálogo VALIDADO + status ao vivo
 ipcMain.handle('catalog:list', async () => {
   try {
-    const data = await recommendationEngine.getCatalog();
+    const data = await scanCache.cached('catalog:list', 45000,
+      () => recommendationEngine.getCatalog());
     return { ok: true, catalog: data };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -690,7 +703,8 @@ ipcMain.handle('catalog:list', async () => {
 
 ipcMain.handle('catalog:report', async () => {
   try {
-    const report = await recommendationEngine.getRecommendationReport();
+    const report = await scanCache.cached('catalog:report', 45000,
+      () => recommendationEngine.getRecommendationReport());
     return { ok: true, report };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -830,6 +844,7 @@ ipcMain.handle('opt:apply', async (event, id) => {
   const denied = assertLicensed(); if (denied) return denied;
   try {
     const result = await optimizationEngine.executeRecipe(id, { admin: isAdmin(), safeMode: getSafeMode() });
+    invalidateCatalog();
     return { ok: true, result };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -842,6 +857,7 @@ ipcMain.handle('opt:apply-batch', async (event, ids) => {
     const list = Array.isArray(ids) ? ids : [];
     const restorePoint = await ensureRestorePointBeforeBatch('lote de otimizações', list.length);
     const result = await optimizationEngine.applyBatch(list, { admin: isAdmin(), safeMode: getSafeMode() });
+    invalidateCatalog();
     return { ok: true, result: { ...result, restorePoint } };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -864,6 +880,7 @@ ipcMain.handle('opt:apply-recommended', async () => {
       } catch {}
     };
     const r = await applyRecommendedCore(send);
+    invalidateCatalog();
     if (r.ok && !r.result.cancelled) {
       showNotification('Honest Boost', `${r.result.applied || 0} otimizações recomendadas aplicadas!`);
     }
@@ -884,10 +901,12 @@ ipcMain.handle('opt:remove', async (event, id) => {
     // Se a receita tem revert, usa; senão restaura snapshot do registry
     if (typeof recipe.revert === 'function') {
       const result = await recipe.revert();
+      invalidateCatalog();
       return { ok: true, result: { message: result?.message || 'Removido.' } };
     }
     // Fallback: restoreRegistry (desfaz alterações de registro capturadas)
     const result = await optimizationEngine.restoreRegistry();
+    invalidateCatalog();
     return { ok: true, result: { message: 'Revertido via snapshot do registro.' } };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -897,7 +916,8 @@ ipcMain.handle('opt:remove', async (event, id) => {
 // ===== Recovery =====
 ipcMain.handle('recovery:status', async () => {
   try {
-    const status = await optimizationEngine.getRollbackInfo();
+    const status = await scanCache.cached('recovery:status', 30000,
+      () => optimizationEngine.getRollbackInfo());
     return { ok: true, status };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -934,7 +954,9 @@ ipcMain.on('monitor:live-mode', (event, on) => {
 ipcMain.handle('opt:apply-preset', async (event, presetId) => {
   const denied = assertLicensed(); if (denied) return denied;
   try {
-    return await applyPresetById(presetId, { source: 'app' });
+    const r = await applyPresetById(presetId, { source: 'app' });
+    invalidateCatalog();
+    return r;
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -1337,14 +1359,19 @@ ipcMain.handle('defender:quick-scan', async () => {
 });
 
 // ===== Plano de energia ativo (somente leitura) =====
-ipcMain.handle('system:power-plan', () => new Promise((resolve) => {
-  execFile('powercfg', ['/getactivescheme'], { windowsHide: true, timeout: 8000 }, (err, stdout) => {
-    if (err) return resolve({ ok: false, error: 'Não foi possível ler o plano de energia.' });
-    // Saída: "Esquema de Energia com GUID: <guid> (Nome do plano)" (ou inglês).
-    const m = String(stdout || '').match(/\(([^)]+)\)\s*$/m);
-    resolve({ ok: true, name: m ? m[1].trim() : 'Desconhecido' });
-  });
-}));
+ipcMain.handle('system:power-plan', async () => {
+  try {
+    return await scanCache.cached('system:power-plan', 30000, () => new Promise((resolve) => {
+      execFile('powercfg', ['/getactivescheme'], { windowsHide: true, timeout: 8000 }, (err, stdout) => {
+        if (err) return resolve({ ok: false, error: 'Não foi possível ler o plano de energia.' });
+        const m = String(stdout || '').match(/\(([^)]+)\)\s*$/m);
+        resolve({ ok: true, name: m ? m[1].trim() : 'Desconhecido' });
+      });
+    }));
+  } catch {
+    return { ok: false, error: 'Não foi possível ler o plano de energia.' };
+  }
+});
 
 // ===== Gerenciador de serviços do Windows =====
 // Listar é leitura livre (sem licença/admin). Iniciar/parar/reiniciar e
@@ -2121,13 +2148,13 @@ async function tournamentOffCore() {
 
 ipcMain.handle('tournament:on', async () => {
   const denied = assertLicensed(); if (denied) return denied;
-  try { return await tournamentOnCore(); }
+  try { const r = await tournamentOnCore(); invalidateCatalog(); return r; }
   catch (e) { return { ok: false, error: e.message }; }
 });
 
 // Desligar/restaurar não exige licença (ver regra no topo do bloco).
 ipcMain.handle('tournament:off', async () => {
-  try { return await tournamentOffCore(); }
+  try { const r = await tournamentOffCore(); invalidateCatalog(); return r; }
   catch (e) { return { ok: false, error: e.message }; }
 });
 
@@ -2407,6 +2434,23 @@ app.whenReady().then(() => {
   try { registerMediaShortcut(); } catch {}
   try { checkScheduledCleanOnBoot(); } catch {}
   try { wireUpdater(); } catch {}
+  // Pré-aquece os scans das abas em segundo plano, escalonado: quando o
+  // usuário trocar de aba, o dado já está em cache (sem "ESCANEANDO…").
+  // Começa depois da abertura para não competir com o primeiro paint.
+  if (isWindows()) {
+    const warm = [
+      () => scanCache.cached('catalog:list', 45000, () => recommendationEngine.getCatalog()),
+      () => debloater.scanBloatware(),
+      () => defender.getDefenderStatus(),
+      () => servicesManager.listServices(),
+      () => diskHealth.getDiskHealth(),
+      () => gpuMsi.getGpuMsiStatus(),
+      () => diskHealth.getGpuDriverInfo(),
+    ];
+    warm.forEach((fn, i) => {
+      setTimeout(() => { try { Promise.resolve(fn()).catch(() => {}); } catch {} }, 4000 + i * 2500);
+    });
+  }
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

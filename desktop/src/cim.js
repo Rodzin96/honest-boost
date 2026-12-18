@@ -17,7 +17,7 @@ function psStdout(script, timeoutMs) {
   return new Promise((resolve, reject) => {
     execFile(POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
       windowsHide: true,
-      timeout: timeoutMs || 45000,
+      timeout: timeoutMs || 12000,
       maxBuffer: 4 * 1024 * 1024
     }, (err, stdout, stderr) => {
       if (err) return reject(new Error((stderr || '').trim() || err.message));

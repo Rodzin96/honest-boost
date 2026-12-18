@@ -276,6 +276,31 @@ const screenHead = (title, sub, right = '') => `
   </div>`;
 const empty = (text) => `<div class="empty mono">${esc(text)}</div>`;
 const spinner = (text = 'CARREGANDO…') => `<div class="loading mono"><span class="spin"></span>${esc(text)}</div>`;
+// Stale-while-revalidate por painel: se já há dado em cache, pinta na hora e
+// revalida atrás; spinner só na primeira carga. Timeout de UI: se o motor
+// não responder em 25s, mostra erro amigável em vez de girar para sempre.
+const _swrInflight = new Set();
+async function swrLoad(key, fetcher, paint) {
+  const cached = S.cache[key];
+  if (cached !== undefined) paint(cached);
+  if (_swrInflight.has(key)) return cached;
+  _swrInflight.add(key);
+  try {
+    const fresh = await Promise.race([
+      fetcher(),
+      new Promise((resolve) => setTimeout(() => resolve({ __timeout: true }), 25000)),
+    ]);
+    if (fresh && fresh.__timeout) {
+      if (cached === undefined) paint(null, 'O Windows demorou para responder. Troque de aba e volte, ou tente de novo.');
+      return cached;
+    }
+    S.cache[key] = fresh;
+    paint(fresh);
+    return fresh;
+  } finally {
+    _swrInflight.delete(key);
+  }
+}
 const toggle = (on, attrs = '', label = 'Alternar') => `
   <button class="tgl ${on ? 'on' : ''}" role="switch" aria-checked="${!!on}" aria-label="${esc(label)}" ${attrs}><span class="tgl-knob"></span></button>`;
 const meter = (pct, cls = '') => `<div class="meter ${cls}"><i style="width:${pct == null ? 0 : clamp(pct, 0, 100)}%"></i></div>`;
@@ -339,6 +364,7 @@ async function ensureCatalog() {
   return S.catalogLoading;
 }
 async function refreshCatalog(silent = false) {
+  if (S.catalogLoading) return S.catalogLoading;
   const r = await call(api.getCatalog);
   if (r && r.ok && r.catalog) S.catalog = r.catalog;
   else if (!silent) toast('Catálogo indisponível', (r && r.error) || 'O motor não respondeu.', 'error');
@@ -974,6 +1000,7 @@ SCREENS.performance = (el) => {
   loadBenchmark(); loadTournament(); loadGames(); loadGpu(); loadPerfHistory(); bindMouseTest();
 };
 async function loadBenchmark() {
+  if (S.cache.bench) paintBenchmark();
   const r = await call(api.getBenchmarkHistory);
   S.cache.bench = (r && r.entries) || [];
   paintBenchmark();
@@ -1031,8 +1058,11 @@ async function runBenchmark(btn) {
   else toast('Benchmark falhou', resultError(r, ''), 'error');
 }
 async function loadTournament() {
-  const r = await call(api.getTournamentStatus);
+  return swrLoad('tournament', () => call(api.getTournamentStatus), (r, err) => paintTournament(r, err));
+}
+function paintTournament(r, err) {
   const el = $('tournament-body'); if (!el) return;
+  if (!r) { el.innerHTML = empty(err || 'MODO TORNEIO INDISPONÍVEL'); return; }
   const active = !!(r && r.active);
   el.innerHTML = `
     <div class="switch-row"><div><b>Modo Torneio ${active ? '<span class="tag tag-on mono">ATIVO</span>' : ''}</b>
@@ -1049,14 +1079,16 @@ async function loadTournament() {
       if (!active) Undo.push('Modo Torneio', async () => { const u = await call(api.tournamentOff); return u && u.ok ? { ok: true } : { ok: false, error: resultError(u, '') }; });
       toast(active ? 'Modo Torneio desligado' : 'Modo Torneio ligado', '', 'success');
     } else toast('Falhou', resultError(res, ''), 'error');
+    delete S.cache.tournament;
     loadTournament(); refreshCatalog(true);
   };
 }
 async function loadGames() {
-  const r = await call(api.listGames);
+  return swrLoad('games', () => call(api.listGames), (r, err) => paintGames(r, err));
+}
+function paintGames(r, err) {
   const el = $('games-body'); if (!el) return;
-  if (!r || !r.ok) { el.innerHTML = empty('JOGOS INDISPONÍVEIS'); return; }
-  S.cache.games = r;
+  if (!r || !r.ok) { el.innerHTML = empty(err || 'JOGOS INDISPONÍVEIS'); return; }
   el.innerHTML = `
     <div class="switch-row"><div><b>Detecção automática</b><p>Aplica o preset do jogo ao abrir e reverte ao fechar</p></div>
       ${toggle(r.enabled, 'id="games-enabled"', 'Auto-Boost por jogo')}</div>
@@ -1080,8 +1112,17 @@ async function loadGames() {
   });
 }
 async function loadGpu() {
-  const [msi, drv] = await Promise.all([call(api.getGpuMsiStatus), call(api.getGpuDriverInfo)]);
+  return swrLoad('gpuPanel',
+    async () => {
+      const [msi, drv] = await Promise.all([call(api.getGpuMsiStatus), call(api.getGpuDriverInfo)]);
+      return { msi, drv };
+    },
+    (data, err) => paintGpu(data, err));
+}
+function paintGpu(data, err) {
   const el = $('gpu-body'); if (!el) return;
+  if (!data) { el.innerHTML = empty(err || 'GPU INDISPONÍVEL'); return; }
+  const { msi, drv } = data;
   const gpus = (msi && msi.gpus) || [];
   const drivers = (drv && drv.gpus) || [];
   el.innerHTML = `
@@ -1105,13 +1146,17 @@ async function loadGpu() {
       await registerPerfUndo(`MSI Mode ${enable ? 'ligado' : 'desligado'}`, before);
       toast('MSI Mode atualizado', 'Reinicie o PC para valer.', 'success');
     } else { toast('Falhou', resultError(r, 'Pode exigir administrador.'), 'error'); offerAdmin(); }
+    delete S.cache.gpuPanel;
     loadGpu();
   });
   $$('[data-driver]', el).forEach((b) => b.onclick = () => { if (/^https:\/\//.test(b.dataset.driver)) window.open(b.dataset.driver, '_blank'); });
 }
 async function loadPerfHistory() {
-  const r = await call(api.getPerfHistory);
+  return swrLoad('perfHist', () => call(api.getPerfHistory), (r, err) => paintPerfHistory(r, err));
+}
+function paintPerfHistory(r, err) {
   const el = $('perf-history'); if (!el) return;
+  if (!r) { el.innerHTML = empty(err || 'HISTÓRICO INDISPONÍVEL'); return; }
   const entries = (r && r.entries) || [];
   el.innerHTML = entries.length ? `<div class="mini-list">${entries.slice(0, 10).map((e) => `
     <div class="mini-row"><div><b>${esc(e.label || e.kind)}</b><small class="mono">${esc(fmtDate(e.at))}${e.undone ? ' · DESFEITO' : ''}</small></div>
@@ -1122,6 +1167,7 @@ async function loadPerfHistory() {
     const u = await call(api.undoPerfChange, b.dataset.perfUndo);
     if (u && u.ok) { addHistory('undo', 'Desfazer pelo histórico de performance'); toast('Revertido', '', 'success'); }
     else toast('Falhou', resultError(u, ''), 'error');
+    delete S.cache.perfHist;
     loadPerfHistory(); refreshCatalog(true);
   });
 }
@@ -1581,8 +1627,11 @@ SCREENS.monitor = (el) => {
   loadDiskHealth();
 };
 async function loadDiskHealth() {
-  const r = await call(api.getDiskHealth);
+  return swrLoad('diskHealth', () => call(api.getDiskHealth), (r, err) => paintDiskHealth(r, err));
+}
+function paintDiskHealth(r, err) {
   const el = $('disk-health'); if (!el) return;
+  if (!r) { el.innerHTML = empty(err || 'SMART INDISPONÍVEL NESTE SISTEMA'); return; }
   const disks = (r && r.disks) || [];
   el.innerHTML = disks.length ? `<div class="disk-health-grid">${disks.map((d) => `
     <div class="health-card">
@@ -2045,8 +2094,11 @@ SCREENS.security = (el) => {
   if (!S.catalog) ensureCatalog();
 };
 async function loadDefender() {
-  const r = await call(api.getDefenderStatus);
+  return swrLoad('defender', () => call(api.getDefenderStatus), (r, err) => paintDefender(r, err));
+}
+function paintDefender(r, err) {
   const el = $('defender-body'); if (!el) return;
+  if (!r) { el.innerHTML = empty(err || 'DEFENDER INDISPONÍVEL'); return; }
   S.defender = r;
   el.innerHTML = r && r.ok ? `<div class="kv-grid">
       ${[['Proteção em tempo real', r.realTime ? 'Ligada' : 'Desligada'],
@@ -2057,8 +2109,11 @@ async function loadDefender() {
     </div>` : empty('DEFENDER INDISPONÍVEL');
 }
 async function loadDebloat() {
-  const r = await call(api.scanBloatware);
+  return swrLoad('bloat', () => call(api.scanBloatware), (r, err) => paintDebloat(r, err));
+}
+function paintDebloat(r, err) {
   const el = $('debloat-body'); if (!el) return;
+  if (!r) { el.innerHTML = empty(err || 'ESCANEAMENTO INDISPONÍVEL'); return; }
   const list = (r && r.list) || [];
   const selected = S.cache.bloatSelected || (S.cache.bloatSelected = new Set());
   el.innerHTML = list.length ? `
@@ -2071,7 +2126,9 @@ async function loadDebloat() {
       Remover selecionados (${selected.size})</button></div>
     <p class="hint">Remoção de apps UWP não entra no Desfazer (reinstale pela Microsoft Store se precisar).</p>`
     : empty('NENHUM APP DA LISTA DETECTADO');
-  $$('[data-bloat]', el).forEach((c) => c.onchange = () => { c.checked ? selected.add(c.dataset.bloat) : selected.delete(c.dataset.bloat); loadDebloat(); });
+  // Checkbox só repinta a partir do cache — antes cada clique re-escaneava
+  // todos os pacotes UWP no PowerShell.
+  $$('[data-bloat]', el).forEach((c) => c.onchange = () => { c.checked ? selected.add(c.dataset.bloat) : selected.delete(c.dataset.bloat); paintDebloat(S.cache.bloat); });
   const btn = $('bloat-remove');
   if (btn) btn.onclick = async () => {
     if (!requireLicense()) return;
@@ -2081,6 +2138,7 @@ async function loadDebloat() {
     busyBtn(btn, true, 'Removendo…');
     const res = await call(api.removeBloatware, [...selected]);
     selected.clear();
+    delete S.cache.bloat;
     addHistory('clean', `Debloat: ${res?.removed ?? 0} apps removidos`, res && res.ok ? 'success' : 'error');
     toast(res && res.ok ? 'Apps removidos' : 'Falhou', res?.message || resultError(res, ''), res && res.ok ? 'success' : 'error');
     loadDebloat();
@@ -2623,8 +2681,12 @@ function maybeOnboard() {
 }
 
 /* ================= polling / boot ================= */
+let _snapshotInFlight = false;
 async function pollSnapshot() {
-  const r = await call(api.getSnapshot);
+  if (_snapshotInFlight) return;
+  _snapshotInFlight = true;
+  let r;
+  try { r = await call(api.getSnapshot); } finally { _snapshotInFlight = false; }
   if (!r || !r.ok || !r.snapshot) return;
   S.snapshot = r.snapshot;
   const push = (arr, v) => { if (typeof v === 'number') { arr.push(v); if (arr.length > 40) arr.shift(); } };
@@ -2708,10 +2770,12 @@ async function boot() {
   step(55, 'COLETANDO TELEMETRIA…');
   buildRail(); buildTelemetry(); buildMediaCard(); wireShell(); paintLog();
   $('rail-version').textContent = S.info?.version ? 'v' + S.info.version : '';
-  await pollSnapshot();
   step(80, 'MONTANDO CONSOLE…');
   navigate('dashboard');
-  ensureCatalog().then(() => { if (S.screen === 'dashboard') rerender(); });
+  // Telemetria e catálogo chegam atrás do primeiro paint (SWR): a janela
+  // abre na hora e os painéis preenchem conforme os dados chegam.
+  pollSnapshot().then(() => { if (S.screen === 'dashboard') rerender(); });
+  ensureCatalog().then(() => { if (S.screen === 'dashboard' || S.screen === 'optimizations') rerender(); });
   step(100, 'PRONTO');
   logEvent(`Honest Boost iniciado — ${S.info?.version ? 'v' + S.info.version : ''}`, 'ok');
   logEvent(licensed() ? `Licença ativa (${planLabel(S.auth.tier)})` : 'Modo de visualização — sem licença', licensed() ? 'ok' : 'warn');

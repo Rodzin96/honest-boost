@@ -24,6 +24,7 @@
  */
 const path = require('path');
 const { execFile } = require('child_process');
+const scanCache = require('./scanCache');
 
 const SYSTEM32 = process.env.SystemRoot
   ? path.join(process.env.SystemRoot, 'System32')
@@ -328,6 +329,10 @@ async function runPsJson(script, { timeoutMs = 30000, env = null, maxBuffer } = 
 /** Lista todos os serviços (somente leitura; não exige admin nem licença). */
 async function listServices() {
   if (process.platform !== 'win32') return notWindows();
+  return scanCache.cached('services:list', 45 * 1000, _listServicesNow);
+}
+
+async function _listServicesNow() {
   const r = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', LIST_SCRIPT],
     { timeoutMs: 45000, maxBuffer: 16 * 1024 * 1024 });
   if (r.timedOut) return { ok: false, code: 'timeout', error: 'O Windows demorou mais de 45s para listar os serviços. Tente de novo.' };
@@ -375,6 +380,7 @@ async function runningDependents(name) {
  * Retorna previous (estado antes) para a pilha de Desfazer da UI.
  */
 async function serviceAction(name, action, opts = {}) {
+  scanCache.invalidate('services:');
   if (process.platform !== 'win32') return notWindows();
   if (!validServiceName(name)) return { ok: false, code: 'invalid_name', error: 'Nome de serviço inválido.' };
   if (!ACTIONS.includes(action)) return { ok: false, code: 'invalid_action', error: 'Ação de serviço não permitida.' };
@@ -468,6 +474,7 @@ async function serviceAction(name, action, opts = {}) {
  * Retorna previous.startup para a pilha de Desfazer da UI.
  */
 async function setStartup(name, startup, opts = {}) {
+  scanCache.invalidate('services:');
   if (process.platform !== 'win32') return notWindows();
   if (!validServiceName(name)) return { ok: false, code: 'invalid_name', error: 'Nome de serviço inválido.' };
   if (!STARTUP_MODES.includes(startup)) return { ok: false, code: 'invalid_startup', error: 'Tipo de inicialização não permitido.' };

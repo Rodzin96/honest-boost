@@ -7,6 +7,7 @@
 // renderer em vez de ser apresentado como "protegido".
 // ============================================================
 const { execFile } = require('child_process');
+const scanCache = require('./scanCache');
 
 function runPs(script, timeout = 30000) {
   return new Promise((resolve) => {
@@ -29,6 +30,12 @@ function runPs(script, timeout = 30000) {
  */
 async function getDefenderStatus() {
   if (process.platform !== 'win32') return { ok: false, error: 'Requer Windows' };
+  // Get-MpComputerStatus levou ~13s no PC de referência: cache 3min + SWR
+  // para a aba Segurança abrir na hora nas visitas seguintes.
+  return scanCache.cached('defender:status', 3 * 60 * 1000, _getDefenderStatusNow);
+}
+
+async function _getDefenderStatusNow() {
   const script = `
     try {
       $s = Get-MpComputerStatus -ErrorAction Stop
@@ -66,6 +73,7 @@ async function getDefenderStatus() {
 async function runQuickScan() {
   if (process.platform !== 'win32') return { ok: false, error: 'Requer Windows' };
   const res = await runPs('Start-MpScan -ScanType QuickScan -ErrorAction Stop; Write-Output OK', 30 * 60 * 1000);
+  scanCache.invalidate('defender:');
   if (!res.ok || !res.out.includes('OK')) {
     return { ok: false, error: res.error || 'A verificação não foi concluída.' };
   }

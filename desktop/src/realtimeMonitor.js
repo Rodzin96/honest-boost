@@ -372,6 +372,38 @@ function _parseTasklistCsv(raw) {
   items.sort((a, b) => b.memoryKB - a.memoryKB);
   return { count: items.length, items: items.slice(0, 40) };
 }
+// Um PowerShell só para GPU + temperatura + estatísticas de rede.
+const _PS_COMBO = `
+$ErrorActionPreference = 'SilentlyContinue'
+$gpu = Get-CimInstance Win32_VideoController | Select-Object -First 1
+$thermal = Get-CimInstance MSAcpi_ThermalZoneTemperature -Namespace root/wmi | Select-Object -First 1
+$rx = $null; $tx = $null
+$r = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1
+if ($r) {
+  $n = (Get-NetAdapter -InterfaceIndex $r.InterfaceIndex).Name
+  if ($n) {
+    $st = Get-NetAdapterStatistics -Name $n
+    if ($st) { $rx = [double]$st.ReceivedBytes; $tx = [double]$st.SentBytes }
+  }
+}
+[pscustomobject]@{
+  gpuName = if ($gpu) { [string]$gpu.Name } else { $null }
+  gpuVram = if ($gpu -and $gpu.AdapterRAM) { [double]$gpu.AdapterRAM } else { $null }
+  thermalK = if ($thermal -and $thermal.CurrentTemperature) { [double]$thermal.CurrentTemperature } else { $null }
+  netRx = $rx
+  netTx = $tx
+} | ConvertTo-Json -Compress
+`;
+function _parseCombo(out) {
+  try {
+    const lines = String(out || '').trim().split(/\r?\n/).filter(Boolean);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      try { return JSON.parse(lines[i]); } catch { /* próxima */ }
+    }
+  } catch {}
+  return null;
+}
+
 let _slowInFlight = false;
 let _slowLastOk = 0;
 
@@ -379,7 +411,12 @@ async function _refreshSlow() {
   if (_slowInFlight || !IS_WIN) return;
   _slowInFlight = true;
   try {
-    const [tasklist, regHKCU, regW64, regW32, scOut, typeperf, smi, cimOS, cimGPU, cimTemp, cimDisk, netStats] = await Promise.all([
+    // Win32_OperatingSystem e Win32_LogicalDisk estouraram 20s no PC de
+    // referência (WMI lento): fora da coleta. Load vem do uso de CPU que o
+    // Node já mede; espaço em disco vem de fs.statfsSync (<1ms/letra).
+    // GPU + temperatura + rede vão num PowerShell só (antes eram 3 spawns
+    // de ~300ms de startup cada, competindo com os scans das abas).
+    const [tasklist, regHKCU, regW64, regW32, scOut, typeperf, smi, psCombo] = await Promise.all([
       _runAsync(path.join(SYS_ROOT, 'System32', 'tasklist.exe'), ['/FO', 'CSV', '/NH']),
       _runReg(RUN_KEYS[0]),
       _runReg(RUN_KEYS[1]),
@@ -387,12 +424,9 @@ async function _refreshSlow() {
       _runAsync(path.join(SYS_ROOT, 'System32', 'sc.exe'), ['query', 'WinDefend']),
       _runAsync(path.join(SYS_ROOT, 'System32', 'typeperf.exe'), ['-sc', '1', '\\PhysicalDisk(_Total)\\Disk Read Bytes/sec', '\\PhysicalDisk(_Total)\\Disk Write Bytes/sec', '\\GPU Engine(*)\\Utilization Percentage'], 20000),
       _runAsync('nvidia-smi', ['--query-gpu=temperature.gpu,utilization.gpu', '--format=csv,noheader,nounits'], 8000),
-      _psAsync(_cimScript('Win32_OperatingSystem', 'LoadPercentage')),
-      _psAsync(_cimScript('Win32_VideoController', 'Name,DriverVersion,AdapterRAM')),
-      _psAsync(_cimScript('MSAcpi_ThermalZoneTemperature', 'CurrentTemperature')),
-      _psAsync(_cimScript('Win32_LogicalDisk', 'DeviceID,Size,FreeSpace,VolumeName', 'DriveType=3')),
-      _psAsync(`$r = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1; if ($r) { $n = (Get-NetAdapter -InterfaceIndex $r.InterfaceIndex -ErrorAction SilentlyContinue).Name; if ($n) { Get-NetAdapterStatistics -Name $n -ErrorAction SilentlyContinue | Select-Object ReceivedBytes,SentBytes | ConvertTo-Csv -NoTypeInformation } }`),
+      _psAsync(_PS_COMBO, 15000),
     ]);
+    const combo = _parseCombo(psCombo);
 
     // Processos ordenados por memória; a UI não inventa métricas de CPU por processo.
     const processes = _parseTasklistCsv(tasklist);
@@ -437,48 +471,28 @@ async function _refreshSlow() {
       _slow.net.txMBps = Math.max(0, pdh.netTx / 1048576);
     }
 
-    // CPU load (CIM, async de verdade — busca por nome da coluna,
-    // pois a 1ª coluna é "Node" e o nome da GPU pode conter vírgulas)
-    try {
-      const p = _csvParse(cimOS);
-      if (p.rows.length) {
-        const v = parseInt(_col(p, p.rows[0], 'LoadPercentage'), 10);
-        if (!isNaN(v)) _slow.load = v;
-      }
-    } catch {}
+    // Load: o snapshot já expõe cpu.usage medido pelo Node; sem CIM aqui.
 
     // GPU (preserva uso/usageOk medidos acima)
-    try {
-      const p = _csvParse(cimGPU);
-      if (p.rows.length) {
-        const name = _col(p, p.rows[0], 'Name');
-        const rawVRAM = parseInt(_col(p, p.rows[0], 'AdapterRAM').replace(/,/g, ''), 10) || 0;
-        if (name) _slow.gpu = { name, vram: rawVRAM, usage: _slow.gpu.usage, usageOk: _slow.gpu.usageOk, temperature: null, memoryUsed: 0 };
-      }
-    } catch {}
+    if (combo && combo.gpuName) {
+      _slow.gpu = { name: combo.gpuName, vram: combo.gpuVram || 0, usage: _slow.gpu.usage, usageOk: _slow.gpu.usageOk, temperature: null, memoryUsed: 0 };
+    }
     // Temperatura: nvidia-smi já aplicada acima quando existe; CIM é fallback
-    // (MSAcpi_ThermalZoneTemperature nem sempre existe / nem sempre é a GPU)
-    if (smiTemp === null) {
-      try {
-        const p = _csvParse(cimTemp);
-        if (p.rows.length) {
-          const k = parseInt(_col(p, p.rows[0], 'CurrentTemperature'), 10);
-          if (!isNaN(k) && k > 0) _slow.gpuTemp = Math.max(0, Math.round((k / 10) - 273));
-        }
-      } catch {}
+    if (smiTemp === null && combo && combo.thermalK) {
+      _slow.gpuTemp = Math.max(0, Math.round((combo.thermalK / 10) - 273));
     }
 
-    // Espaço em disco (colunas por nome: Node vem primeiro!)
+    // Espaço em disco via statfs (sem WMI): C..Z, letra ausente é ignorada.
     try {
-      const p = _csvParse(cimDisk);
       const drives = [];
-      for (const row of p.rows) {
-        const device = _col(p, row, 'DeviceID');
-        const total = parseInt(_col(p, row, 'Size').replace(/,/g, ''), 10) || 0;
-        const free = parseInt(_col(p, row, 'FreeSpace').replace(/,/g, ''), 10) || 0;
-        if (device && total > 0) {
-          drives.push({ device, size: total, free, label: _col(p, row, 'VolumeName'), type: 'SSD' });
-        }
+      for (let c = 67; c <= 90; c++) {
+        const device = String.fromCharCode(c) + ':';
+        try {
+          const st = fs.statfsSync(device + '\\');
+          const total = st.blocks * st.bsize;
+          const free = st.bavail * st.bsize;
+          if (total > 0) drives.push({ device, size: total, free, label: '', type: 'SSD' });
+        } catch { /* sem drive */ }
       }
       if (drives.length) _slow.space = drives;
     } catch {}
@@ -489,11 +503,7 @@ async function _refreshSlow() {
     // marcava hasNet=true e nunca caía no fallback → tráfego travado em 0.)
     if (!pdh.hasNet) {
       try {
-        let rx = 0, tx = 0;
-        for (const l of String(netStats).split('\n').slice(1)) {
-          const m = l.replace(/"/g, '').split(',');
-          if (m.length >= 2) { rx += parseInt(m[0], 10) || 0; tx += parseInt(m[1], 10) || 0; }
-        }
+        let rx = (combo && combo.netRx) || 0, tx = (combo && combo.netTx) || 0;
         const now = Date.now();
         if (_slow.net._ts && (rx || tx)) {
           const dt = (now - _slow.net._ts) / 1000 || 1;

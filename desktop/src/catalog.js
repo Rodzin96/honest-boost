@@ -218,20 +218,40 @@ async function servicesStatus(names) {
 //   Process Lasso = BitSum.ProcessLasso (Bitsum.* com -e NÃO encontra)
 //   VC++ AIO = abbodi1406.vcredist (TechPowerUp.VisualCppRedistAIO NÃO existe)
 // ---------------------------------------------------------------------------
-const wingetStatusCache = new Map(); // id -> { at, installed }
+// Um único `winget list` responde por todos os ids (antes: um spawn de
+// winget por ferramenta, até 90s de timeout cada, em série no catálogo).
+// Cache de 10min + dedupe; install/uninstall invalidam.
+let _wingetListCache = null; // { at, ids:Set<string> }
+let _wingetListInFlight = null;
+
+async function _wingetInstalledIds() {
+  if (_wingetListCache && Date.now() - _wingetListCache.at < 10 * 60 * 1000) {
+    return _wingetListCache.ids;
+  }
+  if (_wingetListInFlight) return _wingetListInFlight;
+  _wingetListInFlight = (async () => {
+    const r = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command',
+      'winget list --accept-source-agreements --disable-interactivity'], { timeout: 30000 });
+    const ids = new Set();
+    if (r.stdout) {
+      for (const token of r.stdout.split(/\s+/)) {
+        if (/^[A-Za-z0-9][\w.-]*\.[\w.-]+$/.test(token)) ids.add(token.toLowerCase());
+      }
+    }
+    // Só cacheia leitura que respondeu; falha tenta de novo na próxima.
+    if (r.ok || ids.size) _wingetListCache = { at: Date.now(), ids };
+    return ids;
+  })().finally(() => { _wingetListInFlight = null; });
+  return _wingetListInFlight;
+}
 
 async function wingetInstalled(id) {
-  const cached = wingetStatusCache.get(id);
-  if (cached && Date.now() - cached.at < 60000) return cached.installed;
-  const r = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command',
-    `winget list -e --id ${id} --accept-source-agreements`], { timeout: 90000 });
-  const installed = r.ok && new RegExp(id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(r.stdout);
-  wingetStatusCache.set(id, { at: Date.now(), installed });
-  return installed;
+  const ids = await _wingetInstalledIds();
+  return ids.has(String(id).toLowerCase());
 }
 
 async function wingetInstall(id) {
-  wingetStatusCache.delete(id);
+  _wingetListCache = null;
   const r = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command',
     `winget install -e --id ${id} --silent --disable-interactivity --accept-source-agreements --accept-package-agreements`],
     { timeout: 600000 });
@@ -243,7 +263,7 @@ async function wingetInstall(id) {
 }
 
 async function wingetUninstall(id) {
-  wingetStatusCache.delete(id);
+  _wingetListCache = null;
   const r = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command',
     `winget uninstall -e --id ${id} --silent --disable-interactivity --accept-source-agreements`],
     { timeout: 300000 });

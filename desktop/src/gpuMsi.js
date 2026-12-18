@@ -12,6 +12,7 @@
 // (HKLM) e só passa a valer após reiniciar o Windows.
 // ============================================================
 const { execFile } = require('child_process');
+const scanCache = require('./scanCache');
 
 const PRIORITY_LABELS = { 0: 'Indefinida', 1: 'Baixa', 2: 'Normal', 3: 'Alta' };
 
@@ -43,6 +44,10 @@ const msiPath = (pnp) => `HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\${pnp}\\Device
  */
 async function getGpuMsiStatus() {
   if (process.platform !== 'win32') return [];
+  return scanCache.cached('gpu:msi', 2 * 60 * 1000, _getGpuMsiStatusNow);
+}
+
+async function _getGpuMsiStatusNow() {
 
   const script = `
     $gpus = Get-CimInstance Win32_VideoController | Where-Object { $_.PNPDeviceID -like 'PCI*' }
@@ -96,6 +101,7 @@ async function setGpuMsiMode(pnpId, enable = true) {
   `;
 
   const res = await runPs(script);
+  scanCache.invalidate('gpu:msi');
   if (!res.ok || !res.out.includes('OK')) {
     return { ok: false, error: 'Falha ao alterar o registro. Execute o Honest Boost como administrador.' };
   }
@@ -135,6 +141,7 @@ async function revertGpuMsiMode(pnpId, prev) {
     Write-Output "OK"
   `;
   const res = await runPs(script);
+  scanCache.invalidate('gpu:msi');
   if (!res.ok || !res.out.includes('OK')) {
     return { ok: false, error: 'Falha ao restaurar o registro. Execute como administrador.' };
   }
