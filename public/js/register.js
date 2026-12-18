@@ -38,8 +38,11 @@
         body: { username: f.get('username'), password: f.get('password'), nickname: f.get('nickname'), confirmPassword: f.get('confirmPassword') }
       });
       if (out.res.ok && out.data && out.data.ok) {
-      HB.setMessage(msgEl, 'Conta criada com sucesso! Redirecionando para login...', 'success');
-      setTimeout(function () { window.location = '/login.html'; }, 1200);
+      var verifyMsg = out.data.verificationEmailSent
+        ? 'Conta criada! Enviamos um link de confirmação para o seu e-mail — confirme para liberar sua licença no dashboard.'
+        : 'Conta criada com sucesso! Redirecionando para login...';
+      HB.setMessage(msgEl, verifyMsg, 'success');
+      setTimeout(function () { window.location = '/login.html'; }, out.data.verificationEmailSent ? 3500 : 1200);
         return;
       }
       HB.setMessage(msgEl, HB.errorMessage(out.data, 'Erro ao criar conta.'), 'error');

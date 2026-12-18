@@ -39,7 +39,9 @@ async function executeRecipe(id, options = {}) {
         return { ok: false, id, skipped: true, message: 'Não aplicável a este hardware/sistema.' };
       }
     } catch {
-      // condição não verificável — prossegue com o apply
+      // Condição não verificável NÃO pode virar apply às cegas (ex.: gravar a
+      // chave Intel de VRAM num PC AMD). Pula com motivo explícito.
+      return { ok: false, id, skipped: true, message: 'Não foi possível verificar se esta otimização se aplica a este hardware — pulada por segurança.' };
     }
   }
 
@@ -61,7 +63,10 @@ async function executeRecipe(id, options = {}) {
   }
 }
 
-async function applyBatch(ids, options = {}) {
+async function applyBatch(rawIds, options = {}) {
+  // Sem duplicatas: aplicar a mesma receita 2x no lote só gera snapshot e
+  // efeitos colaterais repetidos.
+  const ids = [...new Set(rawIds || [])];
   // Um único scan compartilhado para todas as conditions (antes: 1 scan
   // completo por receita → "Otimizar Agora" levava minutos).
   let sharedSystem = options.system || null;
@@ -120,8 +125,10 @@ async function applyRecommended(options = {}) {
 }
 
 async function applyAll(options = {}) {
+  // Como o 1-clique: receitas `slow` (SFC/DISM, downloads winget, gpedit)
+  // ficam fora do lote — são opt-in individual.
   return applyBatch(
-    catalog.ALL.filter(isApplicable).map(r => r.id),
+    catalog.ALL.filter(r => isApplicable(r) && !r.slow).map(r => r.id),
     options
   );
 }

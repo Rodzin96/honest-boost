@@ -4,16 +4,10 @@
   "description": "Premium Windows optimization tool for gamers. Boost FPS, reduce latency, and optimize your PC for gaming.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0A0E17",
-  "theme_color": "#0EA5FF",
+  "background_color": "#05070d",
+  "theme_color": "#05070d",
   "orientation": "portrait-primary",
   "icons": [
-    {
-      "src": "/assets/hb-logo-256.png",
-      "sizes": "256x256",
-      "type": "image/png",
-      "purpose": "any"
-    },
     {
       "src": "/assets/hb-logo-512.png",
       "sizes": "512x512",
@@ -21,40 +15,20 @@
       "purpose": "any maskable"
     }
   ],
-  "screenshots": [
-    {
-      "src": "/assets/app-dashboard.png",
-      "sizes": "1164x761",
-      "type": "image/png",
-      "form_factor": "wide",
-      "label": "Painel de controle do Honest Boost"
-    },
-    {
-      "src": "/assets/app-optimizations.png",
-      "sizes": "1164x761",
-      "type": "image/png",
-      "form_factor": "wide",
-      "label": "Otimizações do Honest Boost"
-    },
-    {
-      "src": "/assets/app-cleaning.png",
-      "sizes": "1164x761",
-      "type": "image/png",
-      "form_factor": "wide",
-      "label": "Limpeza do Honest Boost"
-    }
+  "categories": [
+    "utilities",
+    "productivity"
   ],
-  "categories": ["utilities", "productivity"],
   "shortcuts": [
     {
       "name": "Download",
       "short_name": "Download",
-      "description": "Download Honest BOOST",
-      "url": "/download-honest.html",
+      "description": "Download Honest Boost",
+      "url": "/download.html",
       "icons": [
         {
-          "src": "/assets/hb-logo-256.png",
-          "sizes": "256x256"
+          "src": "/assets/hb-logo-512.png",
+          "sizes": "512x512"
         }
       ]
     }

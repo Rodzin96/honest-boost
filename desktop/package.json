@@ -1,6 +1,6 @@
 {
   "name": "honest-boost-desktop",
-  "version": "2.1.1",
+  "version": "2.1.4",
   "description": "Honest Boost — Otimizador de Windows para Performance (Mouse, Monitor, FPS)",
   "main": "main.js",
   "author": "Honest Boost",
@@ -28,17 +28,24 @@
     "appId": "com.honestboost.desktop",
     "productName": "Honest Boost",
     "artifactName": "Honest-Boost-Setup-${version}.${ext}",
+    "electronDist": "node_modules/electron/dist",
     "directories": {
       "output": "dist"
     },
     "files": [
       "**/*",
       "!dist/**/*",
+      "!.electron-cache/**",
+      "!.builder-cache/**",
+      "!**/node_modules/.cache/**",
+      "!test-results/**",
       "!tests/**/*",
       "!test/**/*",
       "!tools/**/*",
       "!**/*.log",
       "!**/*.map",
+      "!**/*.bak-*",
+      "!**/*.tmp",
       "!audit-report.json",
       "!applyOptimization.js",
       "!.npmrc",

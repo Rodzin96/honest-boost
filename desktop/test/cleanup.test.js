@@ -189,13 +189,15 @@ async function main() {
     const renderer = fs.readFileSync(path.join(__dirname, '..', 'renderer.js'), 'utf8');
     assert(/classifyClean\(/.test(renderer), 'renderer nao busca a classificacao');
     assert(/function isRiskyClean/.test(renderer), 'sem isRiskyClean');
-    assert(/cleanRisky\(id\)/.test(renderer), 'nao roteia para cleanRisky');
+    // Aceita cleanRisky(id) e cleanRisky(id, isSafeMode()) — o Modo Seguro
+    // repassa a preferência em cada chamada de escrita.
+    assert(/cleanRisky\(\s*id\b/.test(renderer), 'nao roteia para cleanRisky');
     return 'ok';
   });
 
   check('preload expõe cleanRisky e classifyClean', () => {
     const pre = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
-    assert(/cleanRisky: \(id\) => ipcRenderer\.invoke\('clean:risky', id\)/.test(pre),
+    assert(/cleanRisky:\s*\(\s*id\b[^)]*\)\s*=>\s*ipcRenderer\.invoke\('clean:risky',\s*id/.test(pre),
       'cleanRisky nao exposto');
     assert(/classifyClean: \(ids\) => ipcRenderer\.invoke\('clean:classify', ids\)/.test(pre),
       'classifyClean nao exposto');

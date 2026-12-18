@@ -3,12 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Honest BOOST — Otimização de Windows Premium</title>
-    <meta name="description" content="Aumente FPS, reduza input lag e estabilize seu Windows para jogos competitivos com Honest Boost.">
-    <meta name="theme-color" content="#0a0f1a">
+    <title>Honest Boost — Seu Windows. Sem freio.</title>
+    <meta name="description" content="33 otimizações validadas no Windows em português, tudo reversível em um clique: Desfazer sempre visível, limpeza de RAM medida, gerenciador de serviços protegido e benchmark antes/depois. Pagamento único, sem mensalidade.">
+    <meta name="theme-color" content="#05070d">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700;800&display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
     <link rel="stylesheet" href="styles.css">
     <link rel="icon" href="logo.svg" type="image/svg+xml">
@@ -16,587 +16,39 @@
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Honest Boost">
     <meta property="og:locale" content="pt_BR">
-    <meta property="og:title" content="Honest BOOST — Otimização de Windows Premium">
-    <meta property="og:description" content="Aumente FPS, reduza input lag e estabilize seu Windows para jogos competitivos com Honest Boost.">
+    <meta property="og:title" content="Honest Boost — Seu Windows. Sem freio.">
+    <meta property="og:description" content="Otimizações validadas no Windows pt-BR, 100% reversíveis, pagamento único sem mensalidade.">
     <meta property="og:url" content="https://honest-boost.onrender.com/">
     <meta property="og:image" content="https://honest-boost.onrender.com/assets/hb-logo-512.png">
-    <meta name="twitter:card" content="summary">
-    <meta name="twitter:title" content="Honest BOOST — Otimização de Windows Premium">
-    <meta name="twitter:description" content="Otimize seu Windows para jogos competitivos. Pagamento único, sem mensalidade.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Honest Boost — Seu Windows. Sem freio.">
+    <meta name="twitter:description" content="Otimize seu Windows para jogar com mais fluidez. Pagamento único, sem mensalidade.">
     <meta name="twitter:image" content="https://honest-boost.onrender.com/assets/hb-logo-512.png">
-    <script>
-        (function () {
-            try {
-                var t = localStorage.getItem('hb-theme');
-                if (!t) t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-                document.documentElement.setAttribute('data-theme', t);
-            } catch (e) {
-                document.documentElement.setAttribute('data-theme', 'dark');
-            }
-        })();
-    </script>
-    <style>
-        .sr-only {
-            position: absolute;
-            width: 1px;
-            height: 1px;
-            padding: 0;
-            margin: -1px;
-            overflow: hidden;
-            clip: rect(0, 0, 0, 0);
-            white-space: nowrap;
-            border: 0;
-        }
-
-        .skip-link {
-            position: absolute;
-            left: 12px;
-            top: -48px;
-            z-index: 1000;
-            padding: 0.75rem 1rem;
-            border-radius: 12px;
-            background: var(--primary);
-            color: var(--on-primary);
-            transition: top 0.2s ease;
-        }
-
-        .skip-link:focus {
-            top: 12px;
-        }
-
-        .eyebrow {
-            display: inline-flex;
-            align-items: center;
-            gap: 0.55rem;
-            font-size: 0.82rem;
-            font-weight: 700;
-            color: var(--primary);
-            text-transform: uppercase;
-            letter-spacing: 0.08em;
-            margin-bottom: 0.9rem;
-        }
-
-        .eyebrow::before {
-            content: '';
-            width: 28px;
-            height: 1px;
-            background: color-mix(in srgb, var(--primary) 55%, transparent);
-        }
-
-        .hero-proof {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 1rem;
-            margin-top: 2rem;
-        }
-
-        .hero-proof .card {
-            padding: 1rem 1.1rem;
-            border-radius: 18px;
-        }
-
-        .hero-proof strong {
-            display: block;
-            font-size: 1.35rem;
-            line-height: 1.1;
-            color: var(--on-surface);
-        }
-
-        .hero-proof span {
-            color: var(--on-surface-variant);
-            font-size: 0.84rem;
-        }
-
-        .hero-panel {
-            display: grid;
-            gap: 1rem;
-        }
-
-        .signal-card {
-            background: var(--surface-2);
-            border: 1px solid var(--divider);
-            border-radius: 18px;
-            padding: 1rem;
-        }
-
-        .signal-top {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 1rem;
-            margin-bottom: 0.8rem;
-            color: var(--on-surface-variant);
-            font-size: 0.88rem;
-        }
-
-        .signal-top strong {
-            color: var(--on-surface);
-            font-size: 1rem;
-        }
-
-        .signal-grid {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 0.85rem;
-        }
-
-        .signal-metric {
-            border: 1px solid var(--divider);
-            background: var(--surface-1);
-            border-radius: 16px;
-            padding: 1rem;
-        }
-
-        .signal-metric .label {
-            color: var(--on-surface-variant);
-            font-size: 0.76rem;
-            text-transform: uppercase;
-            letter-spacing: 0.06em;
-            margin-bottom: 0.35rem;
-        }
-
-        .signal-metric .value {
-            color: var(--on-surface);
-            font-size: 1.35rem;
-            font-weight: 800;
-        }
-
-        .signal-metric .delta {
-            color: var(--success);
-            font-size: 0.82rem;
-            font-weight: 600;
-            margin-top: 0.25rem;
-        }
-
-        .proof-strip {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 0.75rem;
-            margin-top: 1rem;
-        }
-
-        .feature-grid-custom {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 1.2rem;
-        }
-
-        .section-shell {
-            background: color-mix(in srgb, var(--surface) 80%, transparent);
-            border: 1px solid var(--divider);
-            border-radius: 28px;
-            padding: 2rem;
-            box-shadow: var(--elevation-1);
-        }
-
-        .cta-panel {
-            display: grid;
-            grid-template-columns: 1.15fr 0.85fr;
-            gap: 1.5rem;
-            align-items: center;
-        }
-
-        .cta-aside {
-            background: var(--surface-1);
-            border: 1px solid var(--divider);
-            border-radius: 22px;
-            padding: 1.5rem;
-        }
-
-        .cta-aside ul {
-            list-style: none;
-            display: grid;
-            gap: 0.8rem;
-        }
-
-        .cta-aside li {
-            display: flex;
-            align-items: flex-start;
-            gap: 0.65rem;
-            color: var(--on-surface-variant);
-            font-size: 0.92rem;
-        }
-
-        .cta-aside .material-symbols-rounded {
-            color: var(--primary);
-            font-size: 18px;
-            margin-top: 1px;
-        }
-
-        .hero-visual {
-            min-height: 100%;
-        }
-
-        @media (max-width: 1024px) {
-            .feature-grid-custom,
-            .cta-panel {
-                grid-template-columns: 1fr;
-            }
-        }
-
-        @media (max-width: 768px) {
-            .hero-proof,
-            .signal-grid {
-                grid-template-columns: 1fr;
-            }
-
-            .section-shell {
-                padding: 1.4rem;
-                border-radius: 22px;
-            }
-        }
-
-        .faq-tabs {
-            display: flex;
-            justify-content: center;
-        }
-
-        .faq-tab {
-            padding: 0.8rem 1.8rem;
-            background: var(--surface-1);
-            color: var(--on-surface-variant);
-            font-weight: 600;
-            border: 1px solid var(--divider);
-            border-bottom: none;
-            font-size: 0.95rem;
-        }
-
-        .faq-tab:first-child {
-            border-radius: 16px 16px 0 0;
-        }
-
-        .faq-tab.active {
-            background: color-mix(in srgb, var(--primary) 10%, var(--surface-1));
-            color: var(--primary);
-        }
-
-        .faq-tab .material-symbols-rounded {
-            font-size: 1.05em;
-            vertical-align: -0.25em;
-            background: var(--gradient-brand);
-            -webkit-background-clip: text;
-            background-clip: text;
-            -webkit-text-fill-color: transparent;
-            color: transparent;
-            font-variation-settings: 'FILL' 1;
-        }
-
-        .faq-panel {
-            background: var(--surface-1);
-            border: 1px solid var(--divider);
-            border-radius: 24px;
-            padding: 1.4rem;
-        }
-
-        .faq-grid {
-            display: grid;
-            grid-template-columns: repeat(2, 1fr);
-            gap: 0.8rem;
-        }
-
-        #faq .faq-item {
-            background: var(--surface);
-            border: 1px solid var(--divider);
-            border-radius: 14px;
-            overflow: hidden;
-            transition: 0.3s;
-        }
-
-        #faq .faq-item.active {
-            border-color: color-mix(in srgb, var(--primary) 45%, transparent);
-        }
-
-        #faq .faq-question {
-            padding: 1rem 1.1rem;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 0.75rem;
-            cursor: pointer;
-            font-weight: 600;
-            color: var(--on-surface);
-            font-size: 0.98rem;
-            background: none;
-        }
-
-        #faq .faq-question:hover {
-            background: color-mix(in srgb, var(--primary) 6%, transparent);
-        }
-
-        #faq .faq-icon {
-            font-size: 1.4rem;
-            line-height: 1;
-            color: var(--primary);
-            transition: transform 0.3s;
-            flex-shrink: 0;
-        }
-
-        #faq .faq-item.active .faq-icon {
-            transform: rotate(45deg);
-        }
-
-        #faq .faq-answer {
-            max-height: 0;
-            overflow: hidden;
-            transition: max-height 0.35s ease;
-            padding: 0 1.1rem;
-            color: var(--on-surface-variant);
-            line-height: 1.6;
-            font-size: 0.92rem;
-        }
-
-        #faq .faq-item.active .faq-answer {
-            max-height: 180px;
-            padding: 0 1.1rem 1rem;
-        }
-
-        /* Barra de versão no topo (estilo anúncio) */
-        .version-bar {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 0.55rem;
-            padding: 0.5rem 1rem;
-            background: var(--gradient-brand);
-            color: #fff;
-            font-size: 0.85rem;
-            font-weight: 700;
-            letter-spacing: 0.02em;
-            text-decoration: none;
-            text-align: center;
-        }
-
-        .version-bar:hover {
-            filter: brightness(1.08);
-        }
-
-        .version-bar .pulse-dot {
-            width: 9px;
-            height: 9px;
-            border-radius: 50%;
-            background: #fff;
-            animation: pulse-dot 1.6s ease-in-out infinite;
-            flex-shrink: 0;
-        }
-
-        /* Botão pulsante da versão atual */
-        .version-btn {
-            display: inline-flex;
-            align-items: center;
-            gap: 0.5rem;
-            text-decoration: none;
-        }
-
-        .version-btn .pulse-dot {
-            width: 9px;
-            height: 9px;
-            border-radius: 50%;
-            background: var(--success);
-            animation: pulse-dot 1.6s ease-in-out infinite;
-        }
-
-        @keyframes pulse-dot {
-            0%, 100% { opacity: 1; box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 55%, transparent); }
-            50% { opacity: 0.55; box-shadow: 0 0 0 7px transparent; }
-        }
-
-        /* Changelog */
-        .changelog-list {
-            display: grid;
-            gap: 1rem;
-            max-width: 760px;
-            margin: 0 auto;
-        }
-
-        .changelog-item {
-            background: var(--surface-1);
-            border: 1px solid var(--divider);
-            border-radius: 18px;
-            padding: 1.4rem 1.5rem;
-        }
-
-        .changelog-item.current {
-            border-color: color-mix(in srgb, var(--primary) 50%, transparent);
-            box-shadow: var(--elevation-1);
-        }
-
-        .changelog-top {
-            display: flex;
-            align-items: center;
-            gap: 0.75rem;
-            flex-wrap: wrap;
-            margin-bottom: 0.8rem;
-        }
-
-        .changelog-ver {
-            font-weight: 800;
-            font-size: 1.1rem;
-            color: var(--on-surface);
-        }
-
-        .changelog-tag {
-            font-size: 0.72rem;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.06em;
-            padding: 0.25rem 0.65rem;
-            border-radius: 999px;
-            background: color-mix(in srgb, var(--primary) 14%, transparent);
-            color: var(--primary);
-        }
-
-        .changelog-item ul {
-            list-style: none;
-            display: grid;
-            gap: 0.5rem;
-            margin: 0;
-            padding: 0;
-        }
-
-        .changelog-item li {
-            display: flex;
-            align-items: flex-start;
-            gap: 0.6rem;
-            color: var(--on-surface-variant);
-            font-size: 0.94rem;
-            line-height: 1.55;
-        }
-
-        .changelog-item li .material-symbols-rounded {
-            color: var(--success);
-            font-size: 18px;
-            margin-top: 1px;
-            flex-shrink: 0;
-        }
-
-        @media (max-width: 900px) {
-            .faq-grid {
-                grid-template-columns: 1fr;
-            }
-        }
-
-        /* Testimonials slider */
-        .testimonials-section {
-            background: var(--surface);
-            border-top: 1px solid var(--divider);
-            border-bottom: 1px solid var(--divider);
-            padding: 4rem 0;
-        }
-
-        .testimonials-header {
-            text-align: center;
-            margin-bottom: 3rem;
-        }
-
-        .testimonials-header .eyebrow {
-            justify-content: center;
-        }
-
-        .testimonials-header h2 {
-            font-size: clamp(1.8rem, 4vw, 2.5rem);
-            margin-top: 0.5rem;
-        }
-
-        .testimonials-header p {
-            color: var(--on-surface-variant);
-            margin-top: 0.75rem;
-            max-width: 600px;
-            margin-left: auto;
-            margin-right: auto;
-        }
-
-
-        .testimonials-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-            gap: 1.5rem;
-        }
-
-        .testimonial-card {
-            background: var(--surface-2);
-            border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--divider));
-            border-radius: 18px;
-            padding: 1.6rem;
-            display: flex;
-            flex-direction: column;
-            justify-content: space-between;
-            gap: 1rem;
-            transition: transform 0.35s, border-color 0.35s, box-shadow 0.35s;
-            box-shadow: 0 0 0 rgba(var(--primary-rgb), 0);
-        }
-
-        .testimonial-card:hover {
-            transform: translateY(-4px);
-            border-color: var(--primary);
-        }
-
-        .testimonial-header {
-            display: flex;
-            align-items: center;
-            gap: 0.85rem;
-            margin-bottom: 1rem;
-        }
-
-        .testimonial-name {
-            font-weight: 700;
-            color: var(--on-surface);
-        }
-
-        .testimonial-pc {
-            font-size: 0.78rem;
-            color: var(--on-surface-variant);
-            margin-top: 0.15rem;
-        }
-
-        .testimonial-review {
-            color: var(--on-surface-variant);
-            line-height: 1.65;
-            font-size: 0.95rem;
-        }
-
-        .testimonial-stars {
-            color: var(--primary);
-            font-size: 1.1rem;
-            letter-spacing: 0.2rem;
-        }
-    </style>
+    <script>document.documentElement.setAttribute('data-theme','dark');</script>
 </head>
-<body>
-    <a href="#main-content" class="skip-link">Pular para o conteúdo</a>
+<body class="cine-index" id="topo">
+    <a class="skip-link" href="#main-content">Pular para o conteúdo</a>
+    <div class="version-bar" id="version-bar" aria-label="Versão disponível">
+        <span id="version-bar-text">Honest Boost para Windows 10 e 11</span>
+    </div>
 
-        <a href="#changelog" class="version-bar" id="version-bar" aria-label="Versão 2.1.1 disponível">
-            <span class="pulse-dot" aria-hidden="true"></span>
-            <span id="version-bar-text">V2.1.1 Disponível</span>
-        </a>
-
-    <header class="app-header" id="topo">
+    <header class="app-header" id="app-header">
         <div class="container header-inner">
             <a href="/" class="brand" aria-label="Honest Boost, página inicial">
-                <span class="brand-icon" aria-hidden="true">
-                    <span class="material-symbols-rounded">bolt</span>
-                </span>
-                <span>Honest BOOST</span>
+                <span class="brand-icon"><img src="/logo.svg" alt="" width="36" height="36"></span>
+                <span>Honest Boost</span>
             </a>
-
-            <button
-                class="nav-toggle"
-                type="button"
-                aria-expanded="false"
-                aria-controls="primary-navigation"
-                aria-label="Abrir menu"
-            >
+            <button class="nav-toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links" aria-label="Abrir menu">
                 <span class="material-symbols-rounded">menu</span>
             </button>
-
-            <nav aria-label="Navegação principal">
-                <ul class="nav-links" id="primary-navigation">
-                    <li><a href="/#recursos">Recursos</a></li>
+            <nav id="primary-navigation" aria-label="Navegação principal">
+                <ul class="nav-links" id="nav-links">
+                    <li><a href="#recursos">Recursos</a></li>
                     <li><a href="/comparativo.html">Comparativo</a></li>
-                    <li><a href="/#planos">Planos</a></li>
-                    <li><a href="/#faq">FAQ</a></li>
+                    <li><a href="#planos">Planos</a></li>
+                    <li><a href="#faq">FAQ</a></li>
                 </ul>
             </nav>
-
             <div class="header-actions">
                 <a href="/login.html" class="btn btn-outlined">Entrar</a>
             </div>
@@ -604,442 +56,227 @@
     </header>
 
     <main id="main-content">
+        <!-- HERO · conceito B cinematográfico -->
         <section class="hero">
-            <div class="container hero-inner">
-                <div class="hero-content">
-                    <a href="#changelog" class="badge version-btn animate-up" aria-label="Versão atual 2.1.1">
-                        <span class="pulse-dot" aria-hidden="true"></span>
-                        Versão 2.1.1
-                    </a>
-                    <div class="eyebrow animate-up delay-1">Otimização premium para Windows gamer</div>
-                    <h1 class="animate-up delay-1">
-                        Mais FPS, menos input lag e uma experiência de jogo
-                        <span class="gradient-text">mais estável</span>
-                    </h1>
-                    <p class="hero-subtitle animate-up delay-2">
-                        O Honest Boost aplica otimizações seguras e reversíveis para melhorar
-                        resposta, estabilidade e desempenho em jogos competitivos, sem exigir
-                        conhecimento técnico avançado.
-                    </p>
-
-                    <div class="hero-features animate-up delay-2" aria-label="Diferenciais principais">
-                        <span class="chip"><span class="material-symbols-rounded">security</span> Seguro e reversível</span>
-                        <span class="chip"><span class="material-symbols-rounded">sports_esports</span> Foco em jogos competitivos</span>
-                        <span class="chip"><span class="material-symbols-rounded">flash_on</span> Aplicação rápida</span>
-                    </div>
-
-                    <div class="cta-group animate-up delay-3">
-                        <a href="/download.html" class="btn btn-filled">Baixar agora</a>
-                        <a href="/comparativo.html" class="btn btn-outlined">Ver comparativo</a>
-                    </div>
-
-                    <div class="hero-proof animate-up delay-3" aria-label="Indicadores de confiança">
-                        <article class="card">
-                            <strong>Reversível</strong>
-                            <span>toda otimização tem desfazer em 1 clique</span>
-                        </article>
-                        <article class="card">
-                            <strong>Pagamento único</strong>
-                            <span>sem mensalidade, licença vitalícia por plano</span>
-                        </article>
-                        <article class="card">
-                            <strong>Sem efeito placebo</strong>
-                            <span>ganho de FPS varia conforme seu hardware</span>
-                        </article>
-                    </div>
+            <div class="container">
+                <span class="page-eyebrow"><span class="material-symbols-rounded">bolt</span> Novo: interface HUD + 33 otimizações validadas</span>
+                <h1>Seu Windows.<span class="hl">Sem freio.</span></h1>
+                <p class="hero-subtitle">O Honest Boost tira o peso que o Windows carrega em segundo plano e devolve a máquina para o jogo: resposta mais consistente, menos stutter, zero script arriscado — e tudo reversível em um clique.</p>
+                <div class="cta-group">
+                    <a class="btn btn-filled" href="#planos">Quero otimizar — R$ 47</a>
+                    <a class="btn btn-outlined" href="#recursos">Ver o que ele faz</a>
                 </div>
+                <p class="hero-micro">Pagamento único · Pix ou cartão · Sem mensalidade · Windows 10 e 11</p>
 
-                <aside class="hero-visual" aria-label="Capturas reais do aplicativo">
-                    <div class="visual-top">
-                        <div class="dots" aria-hidden="true"><span></span><span></span><span></span></div>
-                        <div class="visual-title">Honest Boost App — telas reais</div>
+                <!-- Stage do app (mock ilustrativo; id preservado p/ index.js) -->
+                <div class="stage" id="hero-shot">
+                    <div class="stage-top"><i></i><i></i><i></i>&nbsp; HONEST BOOST — DASHBOARD</div>
+                    <div class="stage-grid">
+                        <div>
+                            <div class="stage-score-label">SCORE DO SISTEMA</div>
+                            <div class="big-score">87<small>/100</small></div>
+                            <div class="text-muted" style="font-size:0.9rem;">14 de 16 otimizações recomendadas ativas</div>
+                        </div>
+                        <div class="stage-rows">
+                            <div class="srow"><span class="material-symbols-rounded">rocket_launch</span> Plano Desempenho Máximo ativo <b>ATIVO</b></div>
+                            <div class="srow"><span class="material-symbols-rounded">memory</span> Standby cache liberado, medido em MB <b>MEDIDO</b></div>
+                            <div class="srow"><span class="material-symbols-rounded">sports_esports</span> Auto-boost ao abrir o jogo <b>ARMADO</b></div>
+                            <div class="srow"><span class="material-symbols-rounded">undo</span> Qualquer mudança, um clique pra voltar <b>DESFAZER</b></div>
+                        </div>
                     </div>
-
-                    <figure class="shot-main">
-                        <img id="hero-shot" src="/assets/app-dashboard.png" alt="Painel de controle do Honest Boost com saúde do sistema, ações rápidas e performance em tempo real" loading="eager" fetchpriority="high">
-                        <figcaption id="hero-shot-caption">Painel de controle — centro de comando em tempo real</figcaption>
-                    </figure>
-                    <div class="shot-thumbs" role="tablist" aria-label="Trocar captura">
-                        <button class="shot-thumb active" data-src="/assets/app-dashboard.png" data-caption="Painel de controle — centro de comando em tempo real" data-alt="Painel de controle do Honest Boost" role="tab" aria-selected="true">
-                            <img src="/assets/app-dashboard.png" alt="Miniatura do painel de controle" loading="lazy">
-                            <span>Dashboard</span>
-                        </button>
-                        <button class="shot-thumb" data-src="/assets/app-optimizations.png" data-caption="Otimizações — 33 ajustes validados por categoria" data-alt="Tela de otimizações do Honest Boost" role="tab" aria-selected="false">
-                            <img src="/assets/app-optimizations.png" alt="Miniatura da tela de otimizações" loading="lazy">
-                            <span>Otimizações</span>
-                        </button>
-                        <button class="shot-thumb" data-src="/assets/app-cleaning.png" data-caption="Limpeza — cache, temporários e espaço recuperável" data-alt="Tela de limpeza do Honest Boost" role="tab" aria-selected="false">
-                            <img src="/assets/app-cleaning.png" alt="Miniatura da tela de limpeza" loading="lazy">
-                            <span>Limpeza</span>
-                        </button>
-                    </div>
-                </aside>
+                    <p class="stage-caption" id="hero-shot-caption">Painel do app — exemplo ilustrativo. O score real é medido no seu PC.</p>
+                </div>
             </div>
         </section>
 
+        <div class="marquee" aria-hidden="true">
+            <div class="marquee-track">Mais fluidez ✦ Menos input lag ✦ 100% reversível ✦ Sem mensalidade ✦ Benchmark real ✦ IA de diagnóstico ✦&nbsp;Mais fluidez ✦ Menos input lag ✦ 100% reversível ✦ Sem mensalidade ✦ Benchmark real ✦ IA de diagnóstico ✦&nbsp;</div>
+        </div>
+
+        <!-- RECURSOS -->
         <section class="section" id="recursos">
             <div class="container">
                 <div class="section-header">
-                    <div class="eyebrow">Recursos</div>
-                    <h2>Otimizações essenciais para jogar com fluidez</h2>
-                    <p>
-                        O Honest Boost aplica ajustes seguros e reversíveis para liberar o potencial do seu PC
-                        e reduzir o input lag nos seus jogos competitivos.
-                    </p>
+                    <h2 class="section-title">Feito pra quem <span class="hl">joga sério</span></h2>
+                    <p class="section-subtitle">Nada de “otimizador” que só muda o papel de parede. Cada ajuste aqui foi testado aplicar, detectar e reverter — no Windows em português.</p>
                 </div>
-
-                <div class="feature-grid-custom">
-                    <article class="feature-card card-hover">
-                        <div class="fc-icon"><span class="material-symbols-rounded">speed</span></div>
-                        <h3>Boost de FPS</h3>
-                        <p>Ajustes de CPU, GPU e memória que liberam recursos e reduzem stutter em jogos competitivos.</p>
+                <div class="features-grid">
+                    <article class="feature-card">
+                        <div class="fc-icon"><span class="material-symbols-rounded">rocket_launch</span></div>
+                        <h3>33 otimizações validadas</h3>
+                        <p>Energia, GPU, CPU, mouse e rede — testadas uma a uma no Windows pt-BR (aplicar → detectar → reverter), onde a maioria dos otimizadores falha em silêncio.</p>
                     </article>
-                    <article class="feature-card card-hover">
-                        <div class="fc-icon"><span class="material-symbols-rounded">sports_esports</span></div>
-                        <h3>Game mode em um clique</h3>
-                        <p>Otimizações em todos os jogos, sem CMD nem scripts arriscados.</p>
-                    </article>
-                    <article class="feature-card card-hover">
-                        <div class="fc-icon"><span class="material-symbols-rounded">network_check</span></div>
-                        <h3>Redução de latência</h3>
-                        <p>Menos processos em segundo plano e menor input lag para resposta mais consistente.</p>
-                    </article>
-                    <article class="feature-card card-hover">
+                    <article class="feature-card">
                         <div class="fc-icon"><span class="material-symbols-rounded">undo</span></div>
-                        <h3>100% reversível</h3>
-                        <p>Cada otimização pode ser desfeita em um clique, sem risco ao sistema.</p>
+                        <h3>Desfazer sempre visível</h3>
+                        <p>Testou e não curtiu? Volte um passo ou reverta até qualquer ponto do histórico, com Ctrl+Z. Seu Windows nunca fica refém de um ajuste.</p>
                     </article>
-                    <article class="feature-card card-hover">
-                        <div class="fc-icon"><span class="material-symbols-rounded">verified_user</span></div>
-                        <h3>Pagamento único</h3>
-                        <p>Sem mensalidade: pagou uma vez, a licença é sua. Suporte em português no Discord.</p>
+                    <article class="feature-card">
+                        <div class="fc-icon"><span class="material-symbols-rounded">memory</span></div>
+                        <h3>Limpeza de RAM medida</h3>
+                        <p>Standby cache, trim de processos ociosos e clipboard — com MB liberados medidos antes e depois, sem número inventado.</p>
                     </article>
-                    <article class="feature-card card-hover">
-                        <div class="fc-icon"><span class="material-symbols-rounded">support_agent</span></div>
-                        <h3>Suporte</h3>
-                        <p>Acompanhamento para escolher o plano, aplicar as otimizações e resolver dúvidas.</p>
+                    <article class="feature-card">
+                        <div class="fc-icon"><span class="material-symbols-rounded">shield</span></div>
+                        <h3>Gerenciador de serviços</h3>
+                        <p>Inicie, pare e mude a inicialização dos serviços do Windows. 37 serviços críticos ficam protegidos com cadeado contra parada acidental.</p>
                     </article>
+                    <article class="feature-card">
+                        <div class="fc-icon"><span class="material-symbols-rounded">smart_toy</span></div>
+                        <h3>IA que explica seu PC</h3>
+                        <p>Diagnóstico e chat sobre o seu sistema em português: o que está pesando, o que vale otimizar e o que deixar quieto.</p>
+                    </article>
+                    <article class="feature-card">
+                        <div class="fc-icon"><span class="material-symbols-rounded">monitoring</span></div>
+                        <h3>Benchmark antes/depois</h3>
+                        <p>Sem promessa de FPS: você mede o resultado no seu hardware, compara lado a lado e decide com número — não com propaganda.</p>
+                    </article>
+                </div>
+                <div class="nums">
+                    <div><b>33</b><span>otimizações validadas uma a uma</span></div>
+                    <div><b>99/99</b><span>verificações no Windows pt-BR</span></div>
+                    <div><b>37</b><span>serviços críticos protegidos</span></div>
+                    <div><b>0</b><span>mensalidade. Pagou, é seu</span></div>
                 </div>
             </div>
         </section>
 
-        <section class="section testimonials-section" id="depoimentos" aria-label="Depoimentos de usuários">
-            <div class="container">
-                <div class="testimonials-header">
-                    <div class="eyebrow">O que dizem</div>
-                    <h2>O que os usuários relatam</h2>
-                    <p>Relatos enviados por clientes. Nenhum traz número de ganho: o app não mede FPS nem latência, então não publicamos essa métrica.</p>
-                </div>
-
-                                <div class="testimonials-grid">
-                    <article class="testimonial-card">
-                        <div>
-                            <div class="testimonial-header">
-                                <div>
-                                    <div class="testimonial-name">André Souza</div>
-                                    <div class="testimonial-pc">RTX 4060 • Ryzen 7 5800X3D</div>
-                                </div>
-                            </div>
-                            <p class="testimonial-review">"O que mais senti foi a consistência: o frame time parou de oscilar e o mouse ficou previsível. Não medi FPS antes e depois."</p>
-                        </div>
-                        <div class="testimonial-stars" aria-label="5 estrelas">★★★★★</div>
-                    </article>
-
-                    <article class="testimonial-card">
-                        <div>
-                            <div class="testimonial-header">
-                                <div>
-                                    <div class="testimonial-name">Pedro Casagrande</div>
-                                    <div class="testimonial-pc">Ryzen 5700X3D • RTX 4060</div>
-                                </div>
-                            </div>
-                            <p class="testimonial-review">"Tirei os apps que subiam junto com o Windows e o sistema ficou mais leve no uso do dia a dia."</p>
-                        </div>
-                        <div class="testimonial-stars" aria-label="5 estrelas">★★★★★</div>
-                    </article>
-
-                    <article class="testimonial-card">
-                        <div>
-                            <div class="testimonial-header">
-                                <div>
-                                    <div class="testimonial-name">Leonardo Monge</div>
-                                    <div class="testimonial-pc">RTX 3060 • i5</div>
-                                </div>
-                            </div>
-                            <p class="testimonial-review">"Já tinha tentado de tudo. O ganho aqui foi de fluidez, não de número — não tenho medição para comparar."</p>
-                        </div>
-                        <div class="testimonial-stars" aria-label="5 estrelas">★★★★★</div>
-                    </article>
-
-                    <article class="testimonial-card">
-                        <div>
-                            <div class="testimonial-header">
-                                <div>
-                                    <div class="testimonial-name">Diego Bandeira</div>
-                                    <div class="testimonial-pc">RTX 3060</div>
-                                </div>
-                            </div>
-                            <p class="testimonial-review">"Gostei de poder desfazer tudo em um clique. Testei, não gostei de um ajuste e voltei atrás na hora."</p>
-                        </div>
-                        <div class="testimonial-stars" aria-label="5 estrelas">★★★★★</div>
-                    </article>
-
-                    <article class="testimonial-card">
-                        <div>
-                            <div class="testimonial-header">
-                                <div>
-                                    <div class="testimonial-name">Arthur</div>
-                                    <div class="testimonial-pc">GTX 1660</div>
-                                </div>
-                            </div>
-                            <p class="testimonial-review">"O atendimento no Discord respondeu rápido e me ajudou a escolher o plano certo para o meu PC."</p>
-                        </div>
-                        <div class="testimonial-stars" aria-label="5 estrelas">★★★★★</div>
-                    </article>
-
-                    <article class="testimonial-card">
-                        <div>
-                            <div class="testimonial-header">
-                                <div>
-                                    <div class="testimonial-name">Gabriel Fonseca</div>
-                                    <div class="testimonial-pc">RTX 3070 • i7-12700K</div>
-                                </div>
-                            </div>
-                            <p class="testimonial-review">"Depois de aplicar, o CS2 parou de dar micro-travadas no começo das rounds. O sistema ficou mais limpo."</p>
-                        </div>
-                        <div class="testimonial-stars" aria-label="5 estrelas">★★★★★</div>
-                    </article>
-
-                    <article class="testimonial-card">
-                        <div>
-                            <div class="testimonial-header">
-                                <div>
-                                    <div class="testimonial-name">Lucas Medeiros</div>
-                                    <div class="testimonial-pc">RX 6700 XT • Ryzen 7 7700</div>
-                                </div>
-                            </div>
-                            <p class="testimonial-review">"O modo reversível é o diferencial. Testei uma otimização que não curti e voltei ao normal em segundos."</p>
-                        </div>
-                        <div class="testimonial-stars" aria-label="5 estrelas">★★★★★</div>
-                    </article>
-
-                    <article class="testimonial-card">
-                        <div>
-                            <div class="testimonial-header">
-                                <div>
-                                    <div class="testimonial-name">Rafael Toledo</div>
-                                    <div class="testimonial-pc">RTX 4070 • i5-13600K</div>
-                                </div>
-                            </div>
-                            <p class="testimonial-review">"Não promete número mágico, entrega fluidez real. Valorant está estável, sem pico de latência no spike."</p>
-                        </div>
-                        <div class="testimonial-stars" aria-label="5 estrelas">★★★★★</div>
-                    </article>
-                </div>
-            </div>
-        </section>
-
-        <section class="section" id="planos">
+        <!-- COMO FUNCIONA -->
+        <section class="section" id="como-funciona">
             <div class="container">
                 <div class="section-header">
-                    <div class="eyebrow">Planos</div>
-                    <h2>Escolha o nível de otimização ideal</h2>
-                    <p>
-                        Estrutura clara de planos para facilitar a decisão e conduzir o usuário ao checkout com menos fricção.
-                    </p>
+                    <h2 class="section-title">Do download ao <span class="hl">jogo em minutos</span></h2>
                 </div>
-
-                <div class="pricing-grid" id="pricing-grid" aria-live="polite" aria-busy="true">
-                    <article class="price-card">
-                        <div class="popular-tag">Carregando</div>
-                        <h3>Buscando planos</h3>
-                        <div class="price">...</div>
-                        <p class="text-muted">Consultando catálogo disponível.</p>
+                <div class="steps">
+                    <article class="step-card">
+                        <div class="step-number">PASSO 01</div>
+                        <h3>Instale e ative</h3>
+                        <p>Cole sua chave HB- e veja o score real do seu sistema — sem achismo, com telemetria ao vivo.</p>
+                    </article>
+                    <article class="step-card">
+                        <div class="step-number">PASSO 02</div>
+                        <h3>Aplique o preset</h3>
+                        <p>Um clique para o pacote recomendado, ou ajuste fino opção por opção. Tudo com snapshot do estado anterior.</p>
+                    </article>
+                    <article class="step-card">
+                        <div class="step-number">PASSO 03</div>
+                        <h3>Meça no benchmark</h3>
+                        <p>Antes e depois lado a lado. Se não convencer, desfaz. Simples assim.</p>
                     </article>
                 </div>
             </div>
         </section>
 
+        <!-- PLANOS (preços via /api/products — fonte única src/products.js) -->
+        <section class="section" id="planos">
+            <div class="container">
+                <div class="section-header center">
+                    <h2 class="section-title">Um pagamento.<span class="hl"> Pra sempre.</span></h2>
+                    <p class="section-subtitle" style="margin-inline:auto;">Sem assinatura, sem renovação surpresa. Pix via InfinitePay ou cartão via Stripe — a chave chega no seu painel na hora.</p>
+                </div>
+                <div class="pricing-grid" id="pricing-grid">
+                    <div class="card center">
+                        <span class="material-symbols-rounded" style="font-size:2rem;color:var(--blue3);">progress_activity</span>
+                        <p class="text-muted">Carregando planos…</p>
+                    </div>
+                </div>
+                <p class="hero-micro center" style="margin-top:1.6rem;">Básico R$ 47 · Pro R$ 97 vitalício · <a href="/planos.html">Comparar planos em detalhe</a></p>
+            </div>
+        </section>
+
+        <!-- FAQ -->
         <section class="section" id="faq">
             <div class="container">
-                <div class="faq-tabs">
-                    <div class="faq-tab active"><span class="material-symbols-rounded" aria-hidden="true">bolt</span> Dúvidas frequentes</div>
+                <div class="section-header center">
+                    <h2 class="section-title">Perguntas <span class="hl">frequentes</span></h2>
                 </div>
-                <div class="faq-panel">
-                    <div class="faq-grid">
-                        <div class="faq-item">
-                            <div class="faq-question"><span>Existe período de teste gratuito?</span><span class="faq-icon">+</span></div>
-                            <div class="faq-answer">Não oferecemos período de teste. Os planos são de pagamento único, sem mensalidade — escolha o ideal na página de planos.</div>
-                        </div>
-                        <div class="faq-item">
-                            <div class="faq-question"><span>O que é o Honest Boost?</span><span class="faq-icon">+</span></div>
-                            <div class="faq-answer">Honest Boost é um aplicativo de otimização que melhora o desempenho do Windows para jogos.</div>
-                        </div>
-                        <div class="faq-item">
-                            <div class="faq-question"><span>Como funciona?</span><span class="faq-icon">+</span></div>
-                            <div class="faq-answer">O aplicativo aplica otimizações seguras que reduzem processos desnecessários e melhoram a resposta do sistema.</div>
-                        </div>
-                        <div class="faq-item">
-                            <div class="faq-question"><span>Funciona em qualquer Windows?</span><span class="faq-icon">+</span></div>
-                            <div class="faq-answer">Compatível com Windows 10 e Windows 11.</div>
-                        </div>
-                        <div class="faq-item">
-                            <div class="faq-question"><span>Pode estragar meu computador?</span><span class="faq-icon">+</span></div>
-                            <div class="faq-answer">Não. Todas as alterações podem ser revertidas.</div>
-                        </div>
-                        <div class="faq-item">
-                            <div class="faq-question"><span>É seguro usar?</span><span class="faq-icon">+</span></div>
-                            <div class="faq-answer">Sim. Não modifica componentes físicos nem realiza overclock.</div>
-                        </div>
-                        <div class="faq-item">
-                            <div class="faq-question"><span>Por quanto tempo funciona?</span><span class="faq-icon">+</span></div>
-                            <div class="faq-answer">As otimizações permanecem até serem revertidas.</div>
-                        </div>
-                        <div class="faq-item">
-                            <div class="faq-question"><span>Posso pedir reembolso?</span><span class="faq-icon">+</span></div>
-                            <div class="faq-answer">Sim, conforme a política de garantia.</div>
-                        </div>
-                        <div class="faq-item">
-                            <div class="faq-question"><span>A compra é segura?</span><span class="faq-icon">+</span></div>
-                            <div class="faq-answer">Sim, utilizamos plataformas de pagamento confiáveis.</div>
-                        </div>
-                        <div class="faq-item">
-                            <div class="faq-question"><span>Em quantos PCs posso usar?</span><span class="faq-icon">+</span></div>
-                            <div class="faq-answer">No Básico, em 1 PC; no Pro, em até 3 PCs. Você gerencia os dispositivos no painel e pode liberar vagas quando trocar de máquina.</div>
-                        </div>
-                    </div>
+                <div class="faq">
+                    <details class="faq-item">
+                        <summary class="faq-question">Quantos FPS eu ganho? <span class="material-symbols-rounded faq-icon">add</span></summary>
+                        <p class="faq-answer">Depende do seu hardware e do jogo — quem promete número fixo está vendendo placebo. O Honest Boost mede o antes/depois no seu PC com benchmark próprio, e você decide com dado.</p>
+                    </details>
+                    <details class="faq-item">
+                        <summary class="faq-question">É seguro? Pode quebrar meu Windows? <span class="material-symbols-rounded faq-icon">add</span></summary>
+                        <p class="faq-answer">Cada mudança guarda o estado anterior e pode ser desfeita pelo botão Desfazer, sempre visível. Serviços críticos do sistema são protegidos e nada roda sem a sua confirmação.</p>
+                    </details>
+                    <details class="faq-item">
+                        <summary class="faq-question">Funciona no Windows em português? <span class="material-symbols-rounded faq-icon">add</span></summary>
+                        <p class="faq-answer">Sim — foi justamente o foco da validação: as 33 otimizações foram testadas aplicar/detectar/reverter no Windows pt-BR, com 99/99 verificações.</p>
+                    </details>
+                    <details class="faq-item">
+                        <summary class="faq-question">Preciso entender de PC? <span class="material-symbols-rounded faq-icon">add</span></summary>
+                        <p class="faq-answer">Não. O preset recomendado faz o caminho seguro em um clique, e a IA explica cada ajuste em português quando você quiser ir além.</p>
+                    </details>
+                    <details class="faq-item">
+                        <summary class="faq-question">E se eu trocar de PC? <span class="material-symbols-rounded faq-icon">add</span></summary>
+                        <p class="faq-answer">No Pro (até 3 PCs), você libera a vaga no painel e ativa na máquina nova. A licença é vitalícia, sem mensalidade. Detalhes na <a href="/refund.html">política de reembolso</a>.</p>
+                    </details>
                 </div>
             </div>
         </section>
 
-        <section class="section">
-            <div class="container section-shell">
-                <div class="cta-panel">
-                    <div>
-                        <div class="eyebrow">Pronto para começar</div>
-                        <h2>Transforme um Windows comum em uma base mais competitiva</h2>
-                        <p>
-                            Se o objetivo é jogar com mais fluidez, menos latência e menos ruído do sistema,
-                            o próximo passo é escolher o plano e iniciar a otimização.
-                        </p>
-                        <div class="cta-group" style="margin-top: 1.5rem;">
-                            <a href="#planos" class="btn btn-filled">Escolher plano</a>
-                            <a href="/download.html" class="btn btn-tonal">Baixar aplicativo</a>
-                        </div>
-                    </div>
-
-                    <aside class="cta-aside" aria-label="Motivos para agir agora">
-                        <ul>
-                            <li><span class="material-symbols-rounded">done_all</span><span>Pagamento único, sem mensalidade</span></li>
-                            <li><span class="material-symbols-rounded">verified_user</span><span>Tudo reversível em 1 clique</span></li>
-                            <li><span class="material-symbols-rounded">rocket_launch</span><span>Ganho real e mensurável no seu hardware</span></li>
-                        </ul>
-                    </aside>
+        <section class="final-cta">
+            <div class="container">
+                <h2>Pronto pra tirar<br><span class="hl">o freio?</span></h2>
+                <div class="cta-group">
+                    <a class="btn btn-filled" href="#planos">Começar agora — R$ 47</a>
                 </div>
+                <p class="hero-micro">Pix ou cartão · Chave na hora · Suporte em português</p>
             </div>
         </section>
     </main>
 
     <footer class="app-footer">
-        <div class="container footer-grid">
-            <div class="footer-col">
-                <h4>Honest Boost</h4>
-                <ul>
-                    <li><a href="#recursos">Recursos</a></li>
-                    <li><a href="/comparativo.html">Comparativo</a></li>
-                    <li><a href="#planos">Planos</a></li>
-                </ul>
+        <div class="container">
+            <div class="footer-grid">
+                <div class="footer-col">
+                    <a href="/" class="brand">
+                        <span class="brand-icon"><img src="/logo.svg" alt="" width="36" height="36"></span>
+                        <span>Honest Boost</span>
+                    </a>
+                    <p style="margin-top:1rem;max-width:300px;">Otimização de Windows validada, medida e reversível. Feito no Brasil.</p>
+                </div>
+                <div class="footer-col">
+                    <h4>Produto</h4>
+                    <ul class="footer-links">
+                        <li><a href="#recursos">Recursos</a></li>
+                        <li><a href="/comparativo.html">Comparativo</a></li>
+                        <li><a href="/planos.html">Planos</a></li>
+                        <li><a href="/download.html">Download</a></li>
+                        <li><a href="/primeiro-uso.html">Primeiro uso</a></li>
+                    </ul>
+                </div>
+                <div class="footer-col">
+                    <h4>Conta</h4>
+                    <ul class="footer-links">
+                        <li><a href="/login.html">Entrar</a></li>
+                        <li><a href="/register.html">Criar conta</a></li>
+                        <li><a href="/dashboard">Dashboard</a></li>
+                    </ul>
+                </div>
+                <div class="footer-col">
+                    <h4>Suporte e legal</h4>
+                    <ul class="footer-links">
+                        <li><a href="/help.html">Ajuda</a></li>
+                        <li><a href="/contact.html">Contato</a></li>
+                        <li><a href="/terms.html">Termos</a></li>
+                        <li><a href="/privacy.html">Privacidade</a></li>
+                        <li><a href="/refund.html">Reembolso</a></li>
+                    </ul>
+                </div>
             </div>
-            <div class="footer-col">
-                <h4>Produto</h4>
-                <ul>
-                    <li><a href="/download.html">Download</a></li>
-                    <li><a href="/primeiro-uso.html">Primeiro uso</a></li>
-                    <li><a href="/dashboard">Dashboard</a></li>
-                </ul>
-            </div>
-            <div class="footer-col">
-                <h4>Suporte</h4>
-                <ul>
-                    <li><a href="/help.html">Ajuda</a></li>
-                    <li><a href="/contact.html">Contato</a></li>
-                    <li><a href="/refund.html">Reembolso</a></li>
-                </ul>
-            </div>
-            <div class="footer-col">
-                <h4>Legal</h4>
-                <ul>
-                    <li><a href="/terms.html">Termos</a></li>
-                    <li><a href="/privacy.html">Privacidade</a></li>
-                    <li><a href="/#faq">FAQ</a></li>
-                </ul>
-            </div>
-        </div>
-        <div class="container footer-bottom">
-            <div class="copyright">© 2026 Honest Boost. Todos os direitos reservados.</div>
-            <div class="social-row" aria-label="Redes sociais">
-                <a href="https://www.instagram.com/honestboost/" target="_blank" rel="noreferrer" class="social-btn" aria-label="Instagram do Honest Boost">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4"/><line x1="17.5" y1="6.5" x2="17.5" y2="6.5"/></svg>
-                    <span>Instagram</span>
-                </a>
-                <a href="https://discord.gg/S5MsqMMpC" target="_blank" rel="noreferrer" class="social-btn" aria-label="Discord do Honest Boost">
-                    <span class="material-symbols-rounded" style="font-size:18px;">sports_esports</span>
-                    <span>Discord</span>
-                </a>
+            <div class="footer-bottom">
+                <span>© 2026 Honest Boost · Feito no Brasil</span>
+                <div class="fl">
+                    <a href="https://www.instagram.com/honestboost/" target="_blank" rel="noopener">Instagram</a>
+                    <a href="https://discord.gg/S5MsqMMpC" target="_blank" rel="noopener">Discord</a>
+                    <a href="#faq">FAQ</a>
+                </div>
             </div>
         </div>
     </footer>
 
-    <a href="#planos" class="floating-cta">
-        <span class="material-symbols-rounded">bolt</span>
-        Comprar agora
-    </a>
-
-    <script src="/js/hb.js"></script>
-    <script src="/js/index.js"></script>
-    <script>
-        (function () {
-            var header = document.querySelector('.app-header');
-            var navToggle = document.querySelector('.nav-toggle');
-            var navLinks = document.querySelector('.nav-links');
-            var pricingGrid = document.getElementById('pricing-grid');
-            var faqQuestions = document.querySelectorAll('#faq .faq-question');
-
-            function syncHeaderShadow() {
-                if (!header) return;
-                header.classList.toggle('scrolled', window.scrollY > 12);
-            }
-
-            if (navToggle && navLinks) {
-                navToggle.addEventListener('click', function () {
-                    var expanded = navToggle.getAttribute('aria-expanded') === 'true';
-                    navToggle.setAttribute('aria-expanded', String(!expanded));
-                    navToggle.setAttribute('aria-label', expanded ? 'Abrir menu' : 'Fechar menu');
-                    navLinks.classList.toggle('show', !expanded);
-                });
-
-                navLinks.querySelectorAll('a').forEach(function (link) {
-                    link.addEventListener('click', function () {
-                        navToggle.setAttribute('aria-expanded', 'false');
-                        navToggle.setAttribute('aria-label', 'Abrir menu');
-                        navLinks.classList.remove('show');
-                    });
-                });
-            }
-
-            faqQuestions.forEach(function (question) {
-                question.addEventListener('click', function () {
-                    question.parentElement.classList.toggle('active');
-                });
-            });
-
-            if (pricingGrid) {
-                pricingGrid.setAttribute('aria-busy', 'false');
-            }
-
-            syncHeaderShadow();
-            window.addEventListener('scroll', syncHeaderShadow, { passive: true });
-        })();
-    </script>
+    <script src="/js/hb.js" defer></script>
+    <script src="/js/index.js" defer></script>
 </body>
 </html>

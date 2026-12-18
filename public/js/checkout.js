@@ -108,10 +108,11 @@
         method: 'POST',
         body: { product: selectedProduct.id, email: email, provider: activeProvider() }
       });
-      if (out.res.ok && out.data && out.data.checkoutUrl) {
+      var checkoutUrl = out.data && HB.safeUrl(out.data.checkoutUrl);
+      if (out.res.ok && checkoutUrl) {
         // Keep the order id so success.html can poll for the license.
         try { sessionStorage.setItem('hb-last-order', out.data.orderId); } catch (e) { /* ignore */ }
-        window.location.href = out.data.checkoutUrl;
+        window.location.href = checkoutUrl;
         return;
       }
       HB.setMessage(msgEl, HB.errorMessage(out.data, 'Erro ao iniciar o checkout. Tente novamente.'), 'error');

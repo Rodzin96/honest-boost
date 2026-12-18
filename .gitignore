@@ -9,6 +9,8 @@ dist/
 build/
 release/
 desktop/dist/
+desktop/.electron-cache/
+desktop/.builder-cache/
 *.log
 
 # Environment files (never commit real credentials)
@@ -52,3 +54,10 @@ Thumbs.db
 .cache/
 *.pre-audit-backup
 .neon
+
+# Backups e prototipos locais
+*.bak*
+desktop/tools/
+nebula-dashboard.html
+*.exe
+*.msi

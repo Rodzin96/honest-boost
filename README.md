@@ -80,7 +80,6 @@ npm run build:win  # instalador NSIS em dist/
 ```
 
 - Catálogo de 33 otimizações validadas (`src/catalog.js`); telemetria em tempo real com coleta lenta em background (não trava a UI)
-- Loja de apps instala de verdade via `winget` (allowlist no main process)
 - **Modo bloqueado**: sem licença válida, escrita exige ativação (leitura é livre)
 - Otimizações com `admin` pedem elevação (botão Admin relança elevado)
 - Login valida `POST /api/app/auth` (API base via `HONEST_BOOST_API_BASE_URL`); offline, usa a última verificação salva

@@ -7,22 +7,12 @@
     <meta name="description" content="Acesse sua conta Honest Boost para gerenciar licença, keys e downloads.">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700;800&display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
     <link rel="stylesheet" href="styles.css">
     <link rel="icon" href="logo.svg" type="image/svg+xml">
-    <meta name="theme-color" content="#0a0f1a">
-    <script>
-        (function () {
-            try {
-                var t = localStorage.getItem('hb-theme');
-                if (!t) t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-                document.documentElement.setAttribute('data-theme', t);
-            } catch (e) {
-                document.documentElement.setAttribute('data-theme', 'dark');
-            }
-        })();
-    </script>
+    <meta name="theme-color" content="#05070d">
+    <script>document.documentElement.setAttribute('data-theme','dark');</script>
     <style>
         .auth-split {
             min-height: calc(100vh - 76px);
@@ -187,12 +177,17 @@
             }
         }
     </style>
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Honest Boost">
+    <meta property="og:image" content="https://honest-boost.onrender.com/assets/hb-logo-512.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image" content="https://honest-boost.onrender.com/assets/hb-logo-512.png">
 </head>
-<body>
+<body class="cine-login">
     <header class="app-header" id="app-header">
         <div class="container header-inner">
             <a href="/" class="brand" aria-label="Honest Boost, página inicial">
-                <span class="brand-icon"><span class="material-symbols-rounded">bolt</span></span>
+                <span class="brand-icon"><img src="/logo.svg" alt="" width="36" height="36"></span>
                 <span>Honest BOOST</span>
             </a>
 
@@ -211,10 +206,7 @@
 
             <div class="header-actions">
                 <a href="/register.html" class="btn btn-outlined">Criar conta</a>
-                <button class="icon-btn" id="theme-toggle" data-state="dark" aria-label="Alternar tema">
-                    <span class="material-symbols-rounded theme-icon sun" style="display:none;">light_mode</span>
-                    <span class="material-symbols-rounded theme-icon moon">dark_mode</span>
-                </button>
+                
             </div>
         </div>
     </header>

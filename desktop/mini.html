@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Honest Boost — Mini</title>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background:
+      radial-gradient(320px 190px at 50% -18%, rgba(37,99,235,.45), transparent 66%),
+      radial-gradient(280px 150px at 50% 118%, rgba(59,130,246,.30), transparent 68%),
+      rgba(5, 7, 13, 0.94);
+    color: #EEF3FD; border: 1px solid rgba(96,165,250,.34); border-radius: 20px;
+    box-shadow: 0 30px 70px rgba(0,0,0,.6), 0 0 60px rgba(37,99,235,.28), inset 0 1px 0 rgba(255,255,255,.08);
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    padding: 14px 16px; user-select: none; -webkit-app-region: drag;
+    overflow: hidden;
+  }
+  h1 { font-size: 11px; font-weight: 900; letter-spacing: 3px; margin-bottom: 10px;
+    color: transparent; background: linear-gradient(94deg,#93C5FD,#3B82F6 55%,#2563EB);
+    -webkit-background-clip: text; background-clip: text;
+    filter: drop-shadow(0 0 16px rgba(59,130,246,.55)); }
+  .row { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; padding: 3px 0; }
+  .row b { font-family: "JetBrains Mono", Consolas, monospace; font-size: 15px; font-weight: 700;
+    color: #fff; text-shadow: 0 0 18px rgba(59,130,246,.6); font-variant-numeric: tabular-nums; }
+  .label { color: #8494B4; font-size: 10px; font-weight: 700; letter-spacing: 2px; }
+  #media { margin-top: 11px; padding: 11px 12px 9px; border-radius: 15px;
+    background: linear-gradient(160deg, rgba(37,99,235,.18), rgba(255,255,255,.02));
+    border: 1px solid rgba(96,165,250,.30); }
+  #media-title { font-size: 12.5px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #media-artist { font-size: 11px; color: #A9B8D4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #media-controls { display: flex; justify-content: center; gap: 9px; margin-top: 8px; -webkit-app-region: no-drag; }
+  #media-controls button {
+    width: 34px; height: 34px; border-radius: 50%; background: rgba(37,99,235,.16); color: #DBEAFE;
+    border: 1px solid rgba(96,165,250,.42); cursor: pointer; font-size: 12px;
+    transition: background .2s, transform .15s, box-shadow .25s;
+  }
+  #media-controls button:hover { background: linear-gradient(135deg,#3B82F6,#2563EB); color: #fff;
+    box-shadow: 0 10px 26px rgba(37,99,235,.55); transform: translateY(-1px); }
+  #media-controls button:active { transform: scale(.93); }
+  #close {
+    -webkit-app-region: no-drag; position: absolute; top: 8px; right: 11px;
+    background: none; border: none; color: #8494B4; font-size: 15px; cursor: pointer;
+    transition: color .2s, transform .2s;
+  }
+  #close:hover { color: #fff; transform: rotate(90deg); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<button id="close" title="Fechar mini telemetria">×</button>
+<h1>HONEST BOOST</h1>
+<div class="row"><span class="label">CPU</span><b id="cpu">—</b></div>
+<div class="row"><span class="label">RAM</span><b id="ram">—</b></div>
+<div class="row"><span class="label">GPU</span><b id="gpu">—</b></div>
+<div class="row"><span class="label">Disco</span><b id="disk">—</b></div>
+<div class="row"><span class="label">Rede</span><b id="net">—</b></div>
+<div id="media">
+  <div id="media-title">Nada tocando</div>
+  <div id="media-artist">Abra o Spotify</div>
+  <div id="media-controls">
+    <button id="m-prev" title="Anterior">⏮</button>
+    <button id="m-toggle" title="Play/Pause">▶</button>
+    <button id="m-next" title="Próxima">⏭</button>
+  </div>
+</div>
+<script>
+  'use strict';
+  // Sem FPS: o main não mede FPS de jogo nenhum e não inventamos número.
+  // Snapshot real vem do realtimeMonitor via IPC 'mini:snapshot'.
+  var el = function (id) { return document.getElementById(id); };
+  var fmt = function (v, suffix) {
+    return (v === null || v === undefined || isNaN(v)) ? '—' : Math.round(v) + suffix;
+  };
+  function render(snap) {
+    if (!snap) return;
+    el('cpu').textContent = fmt(snap.cpu && snap.cpu.usage, '%');
+    el('ram').textContent = fmt(snap.ram && snap.ram.pct, '%');
+    var gpu = snap.gpu || {};
+    var gpuText = fmt(gpu.usage, '%');
+    if (snap.gpuTemp !== null && snap.gpuTemp !== undefined) gpuText += ' · ' + Math.round(snap.gpuTemp) + '°C';
+    el('gpu').textContent = gpuText;
+    var io = (snap.disk && snap.disk.io) || {};
+    el('disk').textContent = '↓' + fmt(io.readMBps, '') + ' ↑' + fmt(io.writeMBps, '') + ' MB/s';
+    var net = snap.network || {};
+    el('net').textContent = '↓' + fmt(net.rxMBps, '') + ' ↑' + fmt(net.txMBps, '') + ' MB/s';
+  }
+  if (window.hbDesktop && window.hbDesktop.onMiniSnapshot) {
+    window.hbDesktop.onMiniSnapshot(render);
+  }
+  function renderMedia(m) {
+    if (!m) {
+      el('media-title').textContent = 'Nada tocando';
+      el('media-artist').textContent = 'Abra o Spotify';
+      el('m-toggle').textContent = '▶';
+      return;
+    }
+    el('media-title').textContent = m.title || 'Sem título';
+    el('media-artist').textContent = m.artist || m.sourceApp || '—';
+    el('m-toggle').textContent = m.playing ? '⏸' : '▶';
+  }
+  function pollMedia() {
+    if (window.hbDesktop && window.hbDesktop.getMediaNow) {
+      window.hbDesktop.getMediaNow().then(function (r) {
+        if (r && r.ok) renderMedia(r.session);
+      }).catch(function () {});
+    }
+  }
+  function mediaDo(action) {
+    if (window.hbDesktop && window.hbDesktop.mediaControl) {
+      window.hbDesktop.mediaControl(action).then(function (r) {
+        if (r && r.session !== undefined) renderMedia(r.session); else pollMedia();
+      }).catch(function () {});
+    }
+  }
+  el('m-prev').addEventListener('click', function () { mediaDo('previous'); });
+  el('m-toggle').addEventListener('click', function () { mediaDo('toggle'); });
+  el('m-next').addEventListener('click', function () { mediaDo('next'); });
+  pollMedia();
+  setInterval(pollMedia, 2000);
+  el('close').addEventListener('click', function () {
+    if (window.hbDesktop && window.hbDesktop.toggleMini) window.hbDesktop.toggleMini(false);
+  });
+</script>
+</body>
+</html>

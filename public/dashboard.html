@@ -7,22 +7,12 @@
     <meta name="description" content="Gerencie sua conta, keys e atividade no painel Honest Boost.">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700;800&display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
     <link rel="stylesheet" href="styles.css">
     <link rel="icon" href="logo.svg" type="image/svg+xml">
-    <meta name="theme-color" content="#0a0f1a">
-    <script>
-        (function () {
-            try {
-                var t = localStorage.getItem('hb-theme');
-                if (!t) t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-                document.documentElement.setAttribute('data-theme', t);
-            } catch (e) {
-                document.documentElement.setAttribute('data-theme', 'dark');
-            }
-        })();
-    </script>
+    <meta name="theme-color" content="#05070d">
+    <script>document.documentElement.setAttribute('data-theme','dark');</script>
     <style>
         .dashboard-shell {
             min-height: 100vh;
@@ -591,22 +581,25 @@
             }
         }
     </style>
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Honest Boost">
+    <meta property="og:image" content="https://honest-boost.onrender.com/assets/hb-logo-512.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image" content="https://honest-boost.onrender.com/assets/hb-logo-512.png">
 </head>
-<body class="dashboard-shell">
+<body class="dashboard-shell cine-dashboard">
     <header class="dashboard-topbar">
         <div class="container dashboard-topbar-inner">
             <div class="dashboard-topbar-left">
                 <a href="/" class="brand" aria-label="Honest Boost, página inicial">
-                    <span class="brand-icon"><span class="material-symbols-rounded">bolt</span></span>
+                    <span class="brand-icon"><img src="/logo.svg" alt="" width="36" height="36"></span>
                     <span>Honest BOOST</span>
                 </a>
                 <span class="dashboard-chip"><span class="material-symbols-rounded">space_dashboard</span>Painel do cliente</span>
             </div>
             <div class="dashboard-topbar-right">
                 <a href="/download.html" class="btn btn-outlined">Download</a>
-                <button class="icon-btn" id="theme-toggle" aria-label="Alternar tema">
-                    <span class="material-symbols-rounded" id="theme-icon">dark_mode</span>
-                </button>
+                
             </div>
         </div>
     </header>
@@ -614,7 +607,7 @@
     <main class="container dashboard-layout">
         <aside class="sidebar" id="sidebar">
             <div class="sidebar-brand">
-                <div class="brand-icon"><span class="material-symbols-rounded">bolt</span></div>
+                <div class="brand-icon"><img src="/logo.svg" alt="" width="36" height="36"></div>
                 <div class="brand-text">Honest<span>Boost</span></div>
             </div>
 
@@ -695,15 +688,15 @@
                 <div class="quick-actions">
                     <h3 style="font-size:1rem;font-weight:700;margin-bottom:1rem;">Ações rápidas</h3>
                     <div class="actions-grid">
-                        <button class="action-card" onclick="navigateTo('keys')">
+                        <button class="action-card js-nav-panel" data-panel="keys">
                             <span class="material-symbols-rounded">add_circle</span>
                             <span>Gerar nova key</span>
                         </button>
-                        <button class="action-card" onclick="navigateTo('usage')">
+                        <button class="action-card js-nav-panel" data-panel="usage">
                             <span class="material-symbols-rounded">monitoring</span>
                             <span>Ver estatísticas</span>
                         </button>
-                        <button class="action-card" onclick="navigateTo('activity')">
+                        <button class="action-card js-nav-panel" data-panel="activity">
                             <span class="material-symbols-rounded">history</span>
                             <span>Ver atividade</span>
                         </button>

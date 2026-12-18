@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
 
-const REG = 'C:\\Windows\\System32\\reg.exe';
+const REG = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe');
 
 // Snapshot para rollback
 let snapshot = null;
@@ -58,8 +58,15 @@ async function snapshotValue(pathName, valueName) {
     snap.values[key] = match
       ? { pathName, valueName, exists: true, type: match[2], data: match[3] }
       : { pathName, valueName, exists: false };
-  } catch {
-    snap.values[key] = { pathName, valueName, exists: false };
+  } catch (err) {
+    // Só "não localizado" significa que o valor não existe. Qualquer outro
+    // erro (acesso negado, hive indisponível) NÃO pode virar exists:false —
+    // senão o restorePaths apagaria um valor que já existia antes do app.
+    if (/unable to find|não pôde localizar|nao pode localizar|não foi possível localizar/i.test(err.message || '')) {
+      snap.values[key] = { pathName, valueName, exists: false };
+    } else {
+      throw err;
+    }
   }
   await saveSnapshot();
   return snap.values[key];
@@ -105,8 +112,15 @@ async function restorePaths(pairs) {
       }
       delete snap.values[`${pathName}|${valueName}`];
       restored++;
-    } catch {
-      skipped.push(valueName);
+    } catch (err) {
+      // Valor criado pelo app e já removido manualmente: o estado desejado
+      // (ausente) já vale — conta como restaurado e limpa o snapshot.
+      if (!entry.exists && /unable to find|não pôde localizar|nao pode localizar|não foi possível localizar/i.test(err.message || '')) {
+        delete snap.values[`${pathName}|${valueName}`];
+        restored++;
+      } else {
+        skipped.push(valueName);
+      }
     }
   }
   await saveSnapshot();
@@ -126,7 +140,9 @@ async function restoreSnapshot() {
         await regCmd(['delete', item.pathName, '/v', item.valueName, '/f']);
       }
     } catch (error) {
-      failures.push(item.valueName);
+      if (item.exists || !/unable to find|não pôde localizar|nao pode localizar|não foi possível localizar/i.test(error.message || '')) {
+        failures.push(item.valueName);
+      }
     }
   }
   

@@ -78,7 +78,25 @@ function isConnected() {
 
 async function initSchema() {
   const p = getPool();
-  
+
+  /* Grandfathering da verificação de e-mail: contas que já existiam antes da
+   * coluna nascem verificadas (não dá para exigir retroativamente prova de um
+   * e-mail cadastrado sem esse fluxo, e isso derrubaria o entitlement de
+   * clientes pagantes). Contas novas entram com email_verified=false e só
+   * ganham entitlement depois de confirmar o e-mail. */
+  const usersTable = await p.query("SELECT to_regclass('public.users') AS reg");
+  if (usersTable.rows[0] && usersTable.rows[0].reg) {
+    const col = await p.query(
+      `SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'email_verified'`
+    );
+    if (!col.rows.length) {
+      await p.query('ALTER TABLE users ADD COLUMN email_verified BOOLEAN DEFAULT FALSE');
+      await p.query('UPDATE users SET email_verified = TRUE WHERE email_verified IS NOT TRUE');
+      console.log('✓ Contas existentes marcadas como e-mail verificado (grandfathering)');
+    }
+  }
+
   await p.query(`
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY,
@@ -91,6 +109,10 @@ async function initSchema() {
       avatar_url TEXT,
       reset_token TEXT,
       reset_expires BIGINT,
+      email_verified BOOLEAN DEFAULT FALSE,
+      email_verify_token TEXT,
+      email_verify_expires BIGINT,
+      session_version INTEGER DEFAULT 0,
       created_at TEXT
     );
 
@@ -100,7 +122,11 @@ async function initSchema() {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id TEXT UNIQUE;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS stripe_customer_id TEXT;
-    
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT FALSE;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verify_token TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verify_expires BIGINT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER DEFAULT 0;
+
     CREATE TABLE IF NOT EXISTS sessions (
       sid TEXT PRIMARY KEY,
       expires BIGINT,
@@ -122,7 +148,9 @@ async function initSchema() {
     
     ALTER TABLE licenses ADD COLUMN IF NOT EXISTS license_type TEXT DEFAULT 'lifetime';
     ALTER TABLE licenses ADD COLUMN IF NOT EXISTS expires_at TEXT;
-    
+    ALTER TABLE licenses ADD COLUMN IF NOT EXISTS revoked_at TEXT;
+    ALTER TABLE licenses ADD COLUMN IF NOT EXISTS revoke_reason TEXT;
+
     CREATE TABLE IF NOT EXISTS orders (
       id SERIAL PRIMARY KEY,
       order_id TEXT UNIQUE,
@@ -132,9 +160,16 @@ async function initSchema() {
       status TEXT DEFAULT 'pending',
       provider TEXT,
       paid_at TEXT,
+      receipt_token_hash TEXT,
+      receipt_expires_at BIGINT,
+      payment_intent_id TEXT,
       created_at TEXT
     );
-    
+
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS receipt_token_hash TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS receipt_expires_at BIGINT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_intent_id TEXT;
+
     CREATE TABLE IF NOT EXISTS optimizations (
       id TEXT PRIMARY KEY,
       name TEXT,
@@ -165,7 +200,10 @@ async function initSchema() {
     );
     
     ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS key_type TEXT DEFAULT 'trial';
-    
+    -- Vínculo com a licença que originou a key (NULL = emitida pelo admin).
+    -- Permite derrubar a key quando a licença expira/é revogada.
+    ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS license_id INTEGER;
+
     -- Dispositivos ativados por chave (limite de máquinas do plano).
     -- key_ref: api_keys.key_hash ou 'lic:' + licenses.license_key.
     CREATE TABLE IF NOT EXISTS key_machines (
@@ -178,6 +216,30 @@ async function initSchema() {
       PRIMARY KEY (key_ref, machine_id)
     );
     CREATE INDEX IF NOT EXISTS idx_key_machines_ref ON key_machines(key_ref);
+
+    -- Cota diária do proxy de IA (POST /api/ai/*).
+    -- owner_ref é uma referência OPACA e estável do dono da chave, nunca o
+    -- segredo: 'lic:<licenses.id>' (licença HB- direta ou hb_ emitida a
+    -- partir dela) ou 'user:<users.id>' (hb_ sem licença vinculada).
+    -- usage_day é a data UTC (YYYY-MM-DD); a cota reseta à meia-noite UTC.
+    CREATE TABLE IF NOT EXISTS ai_usage (
+      owner_ref TEXT NOT NULL,
+      usage_day DATE NOT NULL,
+      count INTEGER NOT NULL DEFAULT 0,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (owner_ref, usage_day)
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_usage_day ON ai_usage(usage_day);
+
+    -- Sincronização de configurações/perfis do desktop (GET/PUT
+    -- /api/sync/settings). Uma linha por dono (mesmo owner_ref opaco de
+    -- ai_usage); settings é o JSON do cliente, validado no server.js
+    -- (objeto, no máximo ~64KB). Nenhuma chave/segredo é gravado aqui.
+    CREATE TABLE IF NOT EXISTS sync_settings (
+      owner_ref TEXT PRIMARY KEY,
+      settings JSONB NOT NULL DEFAULT '{}'::jsonb,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
 
     CREATE TABLE IF NOT EXISTS audit_logs (
       id SERIAL PRIMARY KEY,
@@ -199,6 +261,9 @@ async function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys(key_hash);
     CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_logs(user_id);
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
+    CREATE INDEX IF NOT EXISTS idx_users_email_verify ON users(email_verify_token);
+    CREATE INDEX IF NOT EXISTS idx_orders_payment_intent ON orders(payment_intent_id);
+    CREATE INDEX IF NOT EXISTS idx_api_keys_license ON api_keys(license_id);
   `);
 
   /* A unicidade por pedido é aplicada à parte, de propósito.
@@ -255,12 +320,30 @@ function run(sql, params = []) {
   return getPool().query(sql, params);
 }
 
+/** Executa fn(client) numa transação; commit no sucesso, rollback no erro.
+ * Usado onde check-then-insert precisa ser atômico (webhooks, seats). */
+async function withTransaction(fn) {
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch { /* conexão já quebrada */ }
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   initSchema,
   get,
   all,
   run,
   getPool,
+  withTransaction,
   testConnection,
   isConnected,
   /** @returns {boolean} true se o índice único de licenses(order_id) está ativo. */

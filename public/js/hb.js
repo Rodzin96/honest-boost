@@ -18,6 +18,28 @@
       .replace(/'/g, '&#39;');
   }
 
+  /**
+   * Validate a URL received from the API before navigating to it.
+   * Same-origin (relative or absolute) is allowed; cross-origin only over
+   * https: to the payment/download providers the backend legitimately
+   * redirects to. Anything else (javascript:, data:, look-alike hosts)
+   * returns null so callers can fall back safely.
+   */
+  var SAFE_EXTERNAL_HOSTS = ['stripe.com', 'infinitepay.io', 'github.com', 'githubusercontent.com'];
+  function safeUrl(value) {
+    if (!value || typeof value !== 'string') return null;
+    var url;
+    try { url = new URL(value, location.origin); } catch (e) { return null; }
+    if (url.origin === location.origin) return url.href;
+    if (url.protocol !== 'https:') return null;
+    var host = url.hostname.toLowerCase();
+    for (var i = 0; i < SAFE_EXTERNAL_HOSTS.length; i++) {
+      var domain = SAFE_EXTERNAL_HOSTS[i];
+      if (host === domain || host.slice(-(domain.length + 1)) === '.' + domain) return url.href;
+    }
+    return null;
+  }
+
   /** fetch + JSON with credentials, returning { res, data }. */
   async function api(url, options) {
     var opts = Object.assign({ credentials: 'same-origin' }, options || {});
@@ -103,16 +125,12 @@
   }
 
   function currentTheme() {
-    return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+    return 'dark';
   }
 
   function initTheme() {
-    applyTheme(currentTheme(), false);
-    document.querySelectorAll('#theme-toggle, .theme-toggle').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        applyTheme(currentTheme() === 'dark' ? 'light' : 'dark', true);
-      });
-    });
+    // Remodelacao cinematografica: tema escuro unico, sem toggle.
+    applyTheme('dark', false);
   }
 
   // ----------------------------------------------------------------- chrome
@@ -225,12 +243,13 @@
     return api('/api/download')
       .then(function (out) {
         if (out.res.status === 401) {
-          window.location = (out.data && out.data.loginUrl) || '/login.html';
+          window.location = safeUrl(out.data && out.data.loginUrl) || '/login.html';
           return;
         }
-        if (!out.res.ok || !out.data || !out.data.url) throw out;
+        var downloadUrl = out.data && safeUrl(out.data.url);
+        if (!out.res.ok || !downloadUrl) throw out;
         var a = document.createElement('a');
-        a.href = out.data.url;
+        a.href = downloadUrl;
         a.download = out.data.filename || '';
         document.body.appendChild(a);
         a.click();
@@ -326,6 +345,7 @@
   window.HB = {
     api: api,
     escapeHtml: escapeHtml,
+    safeUrl: safeUrl,
     errorMessage: errorMessage,
     setMessage: setMessage,
     setLoading: setLoading,

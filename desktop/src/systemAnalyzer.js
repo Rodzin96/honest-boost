@@ -232,7 +232,19 @@ async function getMouseAcceleration() {
 }
 
 // ==================== Full System Scan ====================
-async function fullSystemScan() {
+// Uma varredura completa sobe 9 processos (CIM/reg/powercfg). Duas telas podem
+// pedir o catálogo quase ao mesmo tempo (dashboard + painel de otimizações), e
+// antes cada pedido disparava a varredura inteira de novo. Agora chamadas
+// concorrentes compartilham a mesma Promise — sem cache de resultado, para não
+// devolver status desatualizado depois de aplicar uma otimização.
+let _scanInFlight = null;
+function fullSystemScan() {
+  if (_scanInFlight) return _scanInFlight;
+  _scanInFlight = _fullSystemScan().finally(() => { _scanInFlight = null; });
+  return _scanInFlight;
+}
+
+async function _fullSystemScan() {
   const [
     cpu, gpu, ram, storage, monitors, windows,
     powerPlan, gameDVR, mouseAccel

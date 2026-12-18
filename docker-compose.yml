@@ -1,31 +1,41 @@
-version: '3.8'
+# Local development only. Secrets come from a local, unversioned .env file
+# (see .env.example); compose refuses to start without them.
+# Required in .env: POSTGRES_PASSWORD, SESSION_SECRET
 services:
   db:
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: honest_boost
       POSTGRES_USER: honest_boost
-      POSTGRES_PASSWORD: honest_boost_dev
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env local}
     ports:
-      - "5432:5432"
+      # Localhost only: the database must never be reachable from the LAN.
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U honest_boost -d honest_boost"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   web:
     build: .
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     ports:
       - "3000:3000"
     environment:
-      - NODE_ENV=production
-      - PORT=3000
-      - SESSION_SECRET=change-me-to-a-32-character-minimum-secret
-      - DATABASE_URL=postgresql://honest_boost:honest_boost_dev@db:5432/honest_boost
-    volumes:
-      - .:/app
-      - node_modules:/app/node_modules
+      NODE_ENV: development
+      PORT: "3000"
+      SESSION_SECRET: ${SESSION_SECRET:?Defina SESSION_SECRET no .env local}
+      # Built from the same password as the db service so they cannot drift.
+      # Use a password without URL-special characters (@ : / # ? etc.).
+      DATABASE_URL: postgres://honest_boost:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env local}@db:5432/honest_boost
+      PUBLIC_BASE_URL: http://localhost:3000
+    # No bind mount of the project folder: the image already contains the
+    # code, and mounting "." would also expose local .env files to the app.
 
 volumes:
   pgdata:
-  node_modules:

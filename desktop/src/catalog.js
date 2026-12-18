@@ -14,7 +14,7 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 const { app } = require('electron');
-const { regAdd, regQuery, regDelete, restorePaths } = require('./registry');
+const { regAdd, regQuery, restorePaths } = require('./registry');
 
 const SYS32 = (name) =>
   path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', name);
@@ -80,21 +80,174 @@ async function regStr(key, name) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Estado persistente das receitas (snapshots fora do registro)
+// ---------------------------------------------------------------------------
+function stateFile(name) {
+  return path.join(app.getPath('userData'), name);
+}
+
+async function readStateJson(name) {
+  try {
+    return JSON.parse(await fs.promises.readFile(stateFile(name), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+async function writeStateJson(name, data) {
+  try {
+    await fs.promises.writeFile(stateFile(name), JSON.stringify(data, null, 2), 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function deleteStateJson(name) {
+  try { await fs.promises.unlink(stateFile(name)); } catch {}
+}
+
+// ---------------------------------------------------------------------------
+// Serviços do Windows
+//
+// A saída do sc.exe é LOCALIZADA: em pt-BR os rótulos são ESTADO e
+// TIPO_DE_INICIO (os valores RUNNING/STOPPED/DISABLED continuam em inglês).
+// O regex antigo só aceitava STATE, então em Windows pt-BR nenhum serviço era
+// detectado: status sempre "indisponível" e services-safe-disable não
+// desativava nada (mas reportava sucesso). Validado no PC do usuário
+// (Windows 11 25H2 pt-BR, 2026-12-18).
+// ---------------------------------------------------------------------------
+function parseScState(stdout) {
+  const m = String(stdout || '').match(/(?:STATE|ESTADO)\s*:\s*\d+\s+([A-Z_]+)/i);
+  return m ? m[1].toUpperCase() : null;
+}
+
+const SC_START_TYPES = { 0: 'boot', 1: 'system', 2: 'auto', 3: 'demand', 4: 'disabled' };
+
+function parseScStartType(stdout) {
+  const m = String(stdout || '').match(/(?:START_TYPE|TIPO_DE_INICIO)\s*:\s*(\d+)\s+\w+(\s+\(DELAYED\))?/i);
+  if (!m) return null;
+  if (m[1] === '2' && m[2]) return 'delayed-auto';
+  return SC_START_TYPES[m[1]] || null;
+}
+
 async function scState(name) {
   const r = await run(SC, ['query', name]);
-  const m = r.stdout.match(/STATE\s*:\s*\d+\s+([A-Z_]+)/i);
-  return m ? m[1] : null;
+  return r.ok ? parseScState(r.stdout) : null;
 }
 
+// Tipo de início atual ('auto'|'delayed-auto'|'demand'|'disabled'|...),
+// ou null se o serviço não existe nesta edição do Windows.
+async function scStartType(name) {
+  const r = await run(SC, ['qc', name]);
+  return r.ok ? parseScStartType(r.stdout) : null;
+}
+
+// Snapshot do tipo de início anterior (primeira captura vence, igual ao
+// snapshot de registro): sem isso o revert chutava um padrão que nem sempre
+// era o original — ex.: RemoteRegistry/RemoteAccess nascem Disabled e o
+// revert antigo os deixava em Manual (mais expostos que o original).
+const SERVICES_SNAPSHOT = 'services-snapshot.json';
+
+async function captureServiceStart(name) {
+  const snap = (await readStateJson(SERVICES_SNAPSHOT)) || {};
+  if (snap[name]) return snap[name];
+  const current = await scStartType(name);
+  if (!current) return null;
+  snap[name] = current;
+  await writeStateJson(SERVICES_SNAPSHOT, snap);
+  return current;
+}
+
+async function popServiceStart(name) {
+  const snap = (await readStateJson(SERVICES_SNAPSHOT)) || {};
+  const saved = snap[name] || null;
+  if (saved) {
+    delete snap[name];
+    if (Object.keys(snap).length) await writeStateJson(SERVICES_SNAPSHOT, snap);
+    else await deleteStateJson(SERVICES_SNAPSHOT);
+  }
+  return saved;
+}
+
+// Desativa de verdade e CONFERE o resultado: serviço protegido/recusado pelo
+// sc config não pode virar "sucesso" silencioso.
 async function disableService(name) {
+  const before = await captureServiceStart(name);
+  if (!before) return { name, ok: true, existed: false };
   // run() nunca rejeita: resolve com { ok:false } quando o comando falha.
   await run(SYS32('net.exe'), ['stop', name, '/y']);
-  await run(SC, ['config', name, 'start=', 'disabled']);
+  const cfg = await run(SC, ['config', name, 'start=', 'disabled']);
+  const after = await scStartType(name);
+  return { name, ok: cfg.ok && after === 'disabled', existed: true, before, after };
 }
 
-async function enableService(name, startType = 'demand', startNow = false) {
-  await run(SC, ['config', name, 'start=', startType]);
-  if (startNow) await run(SYS32('net.exe'), ['start', name]);
+async function enableService(name, fallbackStartType = 'demand', startNow = false) {
+  const exists = await scStartType(name);
+  if (!exists) return { name, ok: true, existed: false };
+  const saved = await popServiceStart(name);
+  const startType = saved || fallbackStartType;
+  const cfg = await run(SC, ['config', name, 'start=', startType]);
+  if (startNow && cfg.ok) await run(SYS32('net.exe'), ['start', name]);
+  return { name, ok: cfg.ok, existed: true, startType };
+}
+
+// Status honesto de um conjunto de serviços: "parado" NÃO é "desativado"
+// (RemoteRegistry, PhoneSvc, SCardSvr e RemoteAccess já nascem parados no
+// Windows 11 — o status antigo marcava APPLIED num PC recém-instalado).
+async function servicesStatus(names) {
+  const infos = [];
+  for (const name of names) {
+    infos.push({ name, startType: await scStartType(name) });
+  }
+  const existing = infos.filter((i) => i.startType);
+  if (!existing.length) {
+    return { level: 'NA', label: 'N/A', detail: 'Serviço indisponível nesta edição do Windows.' };
+  }
+  const disabled = existing.filter((i) => i.startType === 'disabled');
+  const detail = existing.map((i) => `${i.name}: ${i.startType}`).join(' · ');
+  if (disabled.length === existing.length) return { level: 'APPLIED', label: 'Aplicado', detail };
+  if (disabled.length) return { level: 'PARTIAL', label: 'Parcial', detail };
+  return { level: 'OFF', label: 'Não aplicado', detail };
+}
+
+// ---------------------------------------------------------------------------
+// winget — IDs conferidos no PC do usuário (2026-12-18):
+//   SpaceSniffer = UderzoSoftware.SpaceSniffer (JeroenK.SpaceSniffer NÃO existe)
+//   Process Lasso = BitSum.ProcessLasso (Bitsum.* com -e NÃO encontra)
+//   VC++ AIO = abbodi1406.vcredist (TechPowerUp.VisualCppRedistAIO NÃO existe)
+// ---------------------------------------------------------------------------
+const wingetStatusCache = new Map(); // id -> { at, installed }
+
+async function wingetInstalled(id) {
+  const cached = wingetStatusCache.get(id);
+  if (cached && Date.now() - cached.at < 60000) return cached.installed;
+  const r = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command',
+    `winget list -e --id ${id} --accept-source-agreements`], { timeout: 90000 });
+  const installed = r.ok && new RegExp(id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(r.stdout);
+  wingetStatusCache.set(id, { at: Date.now(), installed });
+  return installed;
+}
+
+async function wingetInstall(id) {
+  wingetStatusCache.delete(id);
+  const r = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command',
+    `winget install -e --id ${id} --silent --disable-interactivity --accept-source-agreements --accept-package-agreements`],
+    { timeout: 600000 });
+  // "já instalado" é sucesso: a mensagem é localizada e o código de saída
+  // específico é -1978335189 (nenhuma atualização aplicável).
+  const already = /already installed|já está instalado|ja esta instalado/i.test(r.stdout + r.stderr)
+    || r.code === -1978335189;
+  return { ok: r.ok || already, already, stdout: r.stdout, stderr: r.stderr };
+}
+
+async function wingetUninstall(id) {
+  wingetStatusCache.delete(id);
+  const r = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command',
+    `winget uninstall -e --id ${id} --silent --disable-interactivity --accept-source-agreements`],
+    { timeout: 300000 });
+  return { ok: r.ok, stdout: r.stdout, stderr: r.stderr };
 }
 
 // Monta pares {path,name} para restorePaths a partir de listas simples
@@ -109,42 +262,49 @@ const RP = (pathName, ...names) => names.map((name) => ({ path: pathName, name }
 // anterior.
 // ---------------------------------------------------------------------------
 const BALANCED_GUID = '381b4222-f694-41f0-9685-ff5bb260df2e';
+const ULTIMATE_TEMPLATE_GUID = 'e9a42b02-d5df-448d-aa00-03f14749eb61';
+const POWERPLAN_SNAPSHOT = 'powerplan-snapshot.json';
 
-function powerPlanFile() {
-  return path.join(app.getPath('userData'), 'powerplan-snapshot.json');
+// A saída do powercfg é LOCALIZADA ("GUID do Esquema de Energia: ... (Nome)"
+// em pt-BR). Os regexes antigos exigiam "Power Scheme GUID:", então em
+// Windows pt-BR: (1) o snapshot do plano anterior nunca era salvo e o revert
+// rebaixava o usuário para Equilibrado; (2) o GUID do esquema duplicado não
+// era lido, o /setactive apontava para o GUID-modelo (inexistente) e o plano
+// NUNCA era ativado — mas cada Aplicar criava um esquema órfão novo. O PC do
+// usuário acumulou ~50 esquemas "Desempenho Máximo" assim (2026-12-18).
+// Os parsers abaixo leem GUID + nome entre parênteses, sem depender do idioma.
+function parsePowerSchemes(stdout) {
+  const schemes = [];
+  for (const line of String(stdout || '').split(/\r?\n/)) {
+    const m = line.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*\(([^)]*)\)\s*(\*)?/i);
+    if (m) schemes.push({ guid: m[1].toLowerCase(), name: m[2].trim(), active: !!m[3] });
+  }
+  return schemes;
 }
 
-async function readActiveSchemeGuid() {
+function isUltimateScheme(scheme) {
+  return !!scheme && /ultimate|desempenho\s+(máximo|maximo|final)/i.test(scheme.name);
+}
+
+async function listPowerSchemes() {
+  const r = await run(POWERCFG, ['/list']);
+  return r.ok ? parsePowerSchemes(r.stdout) : [];
+}
+
+async function readActiveScheme() {
   const r = await run(POWERCFG, ['/getactivescheme']);
-  const m = r.stdout.match(/Power Scheme GUID:\s*([0-9a-f-]{36})/i);
-  return m ? m[1].toLowerCase() : null;
+  const schemes = parsePowerSchemes(r.stdout);
+  return schemes[0] || null;
 }
 
-async function savePowerPlanSnapshot() {
-  try {
-    // Não sobrescreve um snapshot existente: se o usuário clicar em Aplicar
-    // duas vezes, o segundo clique gravaria o próprio "Desempenho Final" e o
-    // revert devolveria o plano errado.
-    if (await readPowerPlanSnapshot()) return;
-    const guid = await readActiveSchemeGuid();
-    if (!guid) return;
-    await fs.promises.writeFile(
-      powerPlanFile(),
-      JSON.stringify({ guid, createdAt: new Date().toISOString() }, null, 2),
-      'utf8'
-    );
-  } catch {
-    // Sem snapshot o revert cai no Equilibrado — nunca impede o apply.
-  }
-}
-
-async function readPowerPlanSnapshot() {
-  try {
-    const raw = JSON.parse(await fs.promises.readFile(powerPlanFile(), 'utf8'));
-    return raw && typeof raw.guid === 'string' ? raw.guid : null;
-  } catch {
-    return null;
-  }
+async function savePowerPlanSnapshot(activeGuid) {
+  // Não sobrescreve um snapshot existente: se o usuário clicar em Aplicar
+  // duas vezes, o segundo clique gravaria o próprio plano de desempenho e o
+  // revert devolveria o plano errado. O snapshot é apagado no revert, então
+  // um ciclo aplicar→reverter→aplicar captura o plano certo de novo.
+  if (await readStateJson(POWERPLAN_SNAPSHOT)) return;
+  if (!activeGuid) return;
+  await writeStateJson(POWERPLAN_SNAPSHOT, { guid: activeGuid, createdAt: new Date().toISOString() });
 }
 
 // ---------------------------------------------------------------------------
@@ -156,11 +316,6 @@ async function readPowerPlanSnapshot() {
 //      amd64~pt-BR~10.0.26100.9168.mum
 // A versão é o ÚLTIMO campo e o idioma pode ser vazio (pacote neutro, `~~`).
 // ---------------------------------------------------------------------------
-const GPEDIT_PACKAGES = [
-  'Microsoft-Windows-GroupPolicy-ClientTools-Package',
-  'Microsoft-Windows-GroupPolicy-ClientExtensions-Package'
-];
-
 function compareVersionParts(a, b) {
   const pa = String(a).split('.').map(Number);
   const pb = String(b).split('.').map(Number);
@@ -210,6 +365,161 @@ async function findPackageMum(base) {
   return best ? best.path : null;
 }
 
+// Todos os .mum relevantes de um pacote: maior versão POR IDIOMA (neutro,
+// pt-BR, en-US...). Instalar só o neutro — como fazia a versão anterior —
+// pode não bastar no Windows Home: os scripts conhecidos instalam também os
+// pacotes de idioma e as variantes WOW64.
+async function findPackageMums(base) {
+  let entries;
+  try {
+    entries = await fs.promises.readdir(PACKAGES_DIR);
+  } catch {
+    return [];
+  }
+  const byLocale = new Map();
+  for (const entry of entries) {
+    const info = parsePackageName(entry, base);
+    if (!info) continue;
+    const prev = byLocale.get(info.locale);
+    if (!prev || compareVersionParts(info.version, prev.version) > 0) {
+      byLocale.set(info.locale, { ...info, path: path.join(PACKAGES_DIR, entry) });
+    }
+  }
+  return [...byLocale.values()].map((i) => i.path);
+}
+
+const GPEDIT_ALL_PACKAGES = [
+  'Microsoft-Windows-GroupPolicy-ClientTools-Package',
+  'Microsoft-Windows-GroupPolicy-ClientExtensions-Package',
+  'Microsoft-Windows-GroupPolicy-ClientTools-WOW64-Package',
+  'Microsoft-Windows-GroupPolicy-ClientExtensions-WOW64-Package'
+];
+
+// Edições que já trazem gpedit.msc de fábrica. Nelas o apply é desnecessário
+// e o revert antigo REMOVIA os pacotes legítimos de Group Policy.
+async function windowsEditionId() {
+  return regStr('HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion', 'EditionID');
+}
+
+function editionHasGpedit(editionId) {
+  return /professional|enterprise|education|server/i.test(String(editionId || ''));
+}
+
+function gpeditMscExists() {
+  try {
+    return fs.existsSync(path.join(SYSTEM32, 'gpedit.msc'));
+  } catch {
+    return false;
+  }
+}
+
+// DISM também é localizado: "Estado : Habilitado/Desabilitado" em pt-BR.
+// O parser antigo só aceitava "State : Disabled" → status sempre errado.
+function parseDismFeatureState(stdout) {
+  const m = String(stdout || '').match(/(?:State|Estado)\s*:\s*(.+)$/m);
+  if (!m) return null;
+  const raw = m[1].trim();
+  if (/disabled|desabilitado/i.test(raw)) return 'disabled';
+  if (/enabled|habilitado/i.test(raw)) return 'enabled';
+  return raw;
+}
+
+// ---------------------------------------------------------------------------
+// Steam — launch options de verdade ficam no localconfig.vdf do usuário,
+// NÃO no registro. O valor HKCU\...\Steam\Apps\730\LaunchOptions que a
+// receita antiga escrevia é ignorado pelo Steam (conferido no PC do usuário:
+// registro com as opções, localconfig.vdf com LaunchOptions vazio).
+// ---------------------------------------------------------------------------
+function vdfUnescape(s) {
+  return String(s).replace(/\\(.)/g, '$1');
+}
+
+function vdfEscape(s) {
+  return String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+// Localiza o bloco "apps" → "<appid>" e devolve [início, fim] do conteúdo
+// entre as chaves do bloco do app, ou null.
+function vdfAppBlockSpan(content, appId) {
+  const appsMatch = content.match(/"apps"\s*\{/i);
+  if (!appsMatch) return null;
+  const appsOpen = appsMatch.index + appsMatch[0].length - 1;
+  let appsDepth = 0;
+  let appsEnd = content.length;
+  for (let j = appsOpen; j < content.length; j++) {
+    if (content[j] === '{') appsDepth++;
+    else if (content[j] === '}') {
+      appsDepth--;
+      if (appsDepth === 0) { appsEnd = j; break; }
+    }
+  }
+  // Procura "<appid>" { SOMENTE dentro do bloco apps.
+  const appRe = new RegExp(`"${appId}"\\s*\\{`);
+  const rest = content.slice(appsOpen + 1, appsEnd);
+  const appMatch = rest.match(appRe);
+  if (!appMatch) return null;
+  const openBrace = appsOpen + 1 + appMatch.index + appMatch[0].length - 1;
+  let depth = 0;
+  for (let j = openBrace; j < content.length; j++) {
+    if (content[j] === '{') depth++;
+    else if (content[j] === '}') {
+      depth--;
+      if (depth === 0) return [openBrace + 1, j];
+    }
+  }
+  return null;
+}
+
+function vdfGetLaunchOptions(content, appId) {
+  const span = vdfAppBlockSpan(content, appId);
+  if (!span) return null;
+  const block = content.slice(span[0], span[1]);
+  const m = block.match(/"LaunchOptions"\s+"((?:\\.|[^"\\])*)"/i);
+  return m ? vdfUnescape(m[1]) : null;
+}
+
+// Devolve o conteúdo com LaunchOptions definido (cria o bloco do app se
+// preciso), ou null se a estrutura do VDF não foi reconhecida.
+function vdfSetLaunchOptions(content, appId, value) {
+  const span = vdfAppBlockSpan(content, appId);
+  if (!span) return null;
+  const block = content.slice(span[0], span[1]);
+  const line = `"LaunchOptions"\t\t"${vdfEscape(value)}"`;
+  let newBlock;
+  if (/"LaunchOptions"\s+"(?:\\.|[^"\\])*"/i.test(block)) {
+    newBlock = block.replace(/"LaunchOptions"\s+"(?:\\.|[^"\\])*"/i, line);
+  } else {
+    newBlock = block.replace(/\s*$/, `\n\t\t\t\t\t${line}\n\t\t\t\t`);
+  }
+  return content.slice(0, span[0]) + newBlock + content.slice(span[1]);
+}
+
+async function steamLocalConfigFiles() {
+  const steamPath = await regStr('HKCU\\Software\\Valve\\Steam', 'SteamPath');
+  if (!steamPath) return [];
+  // SteamPath vem com barras normais ("c:/program files (x86)/steam");
+  // path.join do Windows aceita os dois separadores.
+  const userdata = path.join(steamPath, 'userdata');
+  let dirs = [];
+  try {
+    dirs = await fs.promises.readdir(userdata, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const files = [];
+  for (const d of dirs) {
+    if (!d.isDirectory() || d.name === '0') continue;
+    const file = path.join(userdata, d.name, 'config', 'localconfig.vdf');
+    if (fs.existsSync(file)) files.push(file);
+  }
+  return files;
+}
+
+async function isSteamRunning() {
+  const r = await run(SYS32('tasklist.exe'), ['/FI', 'IMAGENAME eq steam.exe', '/NH']);
+  return r.ok && /steam\.exe/i.test(r.stdout);
+}
+
 function guide(id, name, category, summary, steps, links = []) {
   return {
     id, name, tier: null, kind: 'guide', category,
@@ -223,9 +533,30 @@ function guide(id, name, category, summary, steps, links = []) {
   };
 }
 
+// A chave DedicatedSegmentSize é da Intel (HKLM\SOFTWARE\Intel): GPU
+// integrada AMD não lê esse valor, então a condição é só Intel.
 function hasIntegratedGpu(system) {
   if (!system || !Array.isArray(system.gpu)) return false;
-  return system.gpu.some(g => /intel|iris|uhd|radeon[\s\S]*graphics|radeon vega|amd[\s\S]*apu/i.test(String(g.name || '')));
+  return system.gpu.some(g => /intel|iris|uhd graphics/i.test(String(g.name || '')));
+}
+
+let recallStatusCache = null;
+
+const PERFBOOST_SNAPSHOT = 'perfboost-snapshot.json';
+const CS2_SNAPSHOT = 'cs2-launchoptions-snapshot.json';
+const MEMCOMP_SNAPSHOT = 'memory-compression-snapshot.json';
+
+// Índice AC atual do PERFBOOSTMODE via `powercfg /query`: as opções possíveis
+// vêm como 000..006 e os índices atuais AC/DC como 0x0000000N (nessa ordem),
+// em qualquer idioma. O primeiro hex é o AC.
+function parsePerfBoostAc(stdout) {
+  const hexes = [...String(stdout || '').matchAll(/0x([0-9a-f]{8})/gi)].map((m) => parseInt(m[1], 16));
+  return hexes.length ? hexes[0] : null;
+}
+
+async function perfBoostAcValue() {
+  const r = await run(POWERCFG, ['/query', 'scheme_current', 'SUB_PROCESSOR', 'PERFBOOSTMODE']);
+  return r.ok ? parsePerfBoostAc(r.stdout) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -243,7 +574,7 @@ const RECOMMENDED = [
     summary: 'Marca “Melhor desempenho” nas opções visuais (equivalente ao item 1 da auditoria).',
     async apply() {
       await regAdd('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects', 'VisualFXSetting', 'REG_DWORD', '2');
-      return { message: 'Efeitos visuais ajustados para melhor desempenho.' };
+      return { message: 'Efeitos visuais ajustados para melhor desempenho. Saia e entre na sessão para aplicar por completo.' };
     },
     async revert() {
       const r = await restorePaths(RP('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects', 'VisualFXSetting'));
@@ -264,7 +595,7 @@ const RECOMMENDED = [
     risk: 'LOW',
     reversible: true,
     evidence: 'Remove o overhead de gravação em segundo plano que pode causar stuttering (item 14 da auditoria).',
-    summary: 'Desliga a captura de tela do Xbox Game Bar.',
+    summary: 'Desliga a captura de tela do Xbox Game Bar (e as otimizações de tela cheia globais, FSEBehaviorMode=2).',
     async apply() {
       await regAdd('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR', 'AppCaptureEnabled', 'REG_DWORD', '0');
       await regAdd('HKCU\\System\\GameConfigStore', 'GameDVR_Enabled', 'REG_DWORD', '0');
@@ -280,10 +611,11 @@ const RECOMMENDED = [
       return { message: r.restored ? 'Game DVR restaurado ao original.' : 'Nada a desfazer (não foi alterado pelo app).' };
     },
     async status() {
-      const v = await regHex('HKCU\\System\\GameConfigStore', 'GameDVR_Enabled');
-      return v === 0
-        ? { level: 'APPLIED', label: 'Aplicado', detail: 'Gravação desligada' }
-        : { level: 'OFF', label: 'Não aplicado', detail: 'Game DVR ativo (ou sem valor definido)' };
+      const enabled = await regHex('HKCU\\System\\GameConfigStore', 'GameDVR_Enabled');
+      const capture = await regHex('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR', 'AppCaptureEnabled');
+      if (enabled === 0 && capture === 0) return { level: 'APPLIED', label: 'Aplicado', detail: 'Gravação desligada' };
+      if (enabled === 0 || capture === 0) return { level: 'PARTIAL', label: 'Parcial', detail: `GameDVR_Enabled=${enabled ?? 'padrão'} · AppCaptureEnabled=${capture ?? 'padrão'}` };
+      return { level: 'OFF', label: 'Não aplicado', detail: 'Game DVR ativo (ou sem valor definido)' };
     }
   },
   {
@@ -296,24 +628,49 @@ const RECOMMENDED = [
     evidence: 'Expoõe e ativa o plano “Desempenho final”. Ajuda em desktops; em notebook apenas consome mais bateria (item 21 da auditoria).',
     summary: 'Cria/ativa o esquema e9a42b02-d5df-448d-aa00-03f14749eb61.',
     async apply() {
-      await savePowerPlanSnapshot();
-      const d = await run(POWERCFG, ['-duplicatescheme', 'e9a42b02-d5df-448d-aa00-03f14749eb61']);
-      const m = d.stdout.match(/Power Scheme GUID:\s*([0-9a-f\-]+)/i);
-      const target = m ? m[1] : 'e9a42b02-d5df-448d-aa00-03f14749eb61';
-      const a = d.ok ? await run(POWERCFG, ['/setactive', target]) : await run(POWERCFG, ['/setactive', 'e9a42b02-d5df-448d-aa00-03f14749eb61']);
-      if (!a.ok) return { message: 'Plano ativado via esquema existente (verifique em Opções de Energia).' };
-      return { message: 'Plano “Desempenho Final” ativado.' };
+      const schemes = await listPowerSchemes();
+      const active = schemes.find((sc) => sc.active) || await readActiveScheme();
+      if (isUltimateScheme(active)) {
+        return { message: `Plano “${active.name}” já está ativo — nada a fazer.` };
+      }
+      await savePowerPlanSnapshot(active && active.guid);
+      // Reaproveita um esquema Ultimate já existente em vez de duplicar de
+      // novo a cada clique (era assim que dezenas de cópias se acumulavam).
+      let target = schemes.find(isUltimateScheme);
+      let createdGuid = null;
+      if (!target) {
+        const d = await run(POWERCFG, ['-duplicatescheme', ULTIMATE_TEMPLATE_GUID]);
+        const created = parsePowerSchemes(d.stdout)[0];
+        if (!d.ok || !created) {
+          return { ok: false, message: 'Não foi possível criar o plano Desempenho Final (powercfg recusou).' };
+        }
+        target = created;
+        createdGuid = created.guid;
+        const snap = (await readStateJson(POWERPLAN_SNAPSHOT)) || {};
+        snap.createdGuid = createdGuid;
+        await writeStateJson(POWERPLAN_SNAPSHOT, snap);
+      }
+      const a = await run(POWERCFG, ['/setactive', target.guid]);
+      if (!a.ok) return { ok: false, message: 'Esquema criado/encontrado, mas o Windows recusou ativá-lo.' };
+      return { message: `Plano “${target.name}” ativado.` };
     },
     async revert() {
       // Devolve o plano que estava ativo antes do apply (salvo no snapshot).
       // Só cai no Equilibrado quando não há snapshot — ex.: o plano foi
       // aplicado por uma versão anterior do app.
-      const previous = await readPowerPlanSnapshot();
+      const snap = await readStateJson(POWERPLAN_SNAPSHOT);
+      const previous = snap && typeof snap.guid === 'string' ? snap.guid : null;
       const target = previous || BALANCED_GUID;
       const r = await run(POWERCFG, ['/setactive', target]);
       if (!r.ok) {
         return { message: 'Não foi possível restaurar automaticamente — escolha o plano em Opções de Energia.' };
       }
+      // Remove o esquema que ESTE app criou (não mexe em esquemas do usuário)
+      // e apaga o snapshot para o próximo ciclo capturar o plano certo.
+      if (snap && snap.createdGuid && snap.createdGuid !== target) {
+        await run(POWERCFG, ['/delete', snap.createdGuid]);
+      }
+      await deleteStateJson(POWERPLAN_SNAPSHOT);
       return {
         message: previous
           ? 'Plano de energia anterior restaurado.'
@@ -321,11 +678,12 @@ const RECOMMENDED = [
       };
     },
     async status() {
-      const r = await run(POWERCFG, ['/getactivescheme']);
-      const name = (r.stdout.match(/:\s+(.+?)\s+\(/i) || [])[1] || '';
-      return /alta performance|alto desempenho|high performance|desempenho|ultimate/i.test(String(name))
-        ? { level: 'APPLIED', label: 'Aplicado', detail: name.trim() }
-        : { level: 'OFF', label: 'Não aplicado', detail: name.trim() || 'Esquema padrão' };
+      const active = await readActiveScheme();
+      if (!active) return { level: 'OFF', label: 'Não aplicado', detail: 'Esquema padrão' };
+      // "Alto desempenho" NÃO é o Desempenho Final: só o Ultimate conta.
+      return isUltimateScheme(active)
+        ? { level: 'APPLIED', label: 'Aplicado', detail: active.name }
+        : { level: 'OFF', label: 'Não aplicado', detail: `Ativo: ${active.name}` };
     }
   },
   {
@@ -339,7 +697,10 @@ const RECOMMENDED = [
     summary: 'powercfg -h off',
     async apply() {
       const r = await run(POWERCFG, ['-h', 'off']);
-      if (!r.ok) return { message: 'Comando executado (pode já estar desativado).' };
+      if (!r.ok) {
+        const st = await this.status();
+        if (st.level !== 'APPLIED') return { ok: false, message: 'Não foi possível desativar a hibernação (requer administrador).' };
+      }
       return { message: 'Hibernação desativada.' };
     },
     async revert() {
@@ -365,10 +726,13 @@ const RECOMMENDED = [
     evidence: 'Para e desabilita DiagTrack/dmwappushservice e define AllowTelemetry=0 (item 35 da auditoria).',
     summary: 'Desativa o serviço de telemetria (Connected User Experiences and Telemetry).',
     async apply() {
-      await disableService('DiagTrack');
-      await disableService('dmwappushservice');
+      const results = [await disableService('DiagTrack'), await disableService('dmwappushservice')];
       await regAdd('HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection', 'AllowTelemetry', 'REG_DWORD', '0');
       await regAdd('HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\DataCollection', 'AllowTelemetry', 'REG_DWORD', '0');
+      const failed = results.filter((r) => r.existed && !r.ok).map((r) => r.name);
+      if (failed.length) {
+        return { ok: false, message: `Políticas aplicadas, mas o Windows recusou desativar: ${failed.join(', ')}.` };
+      }
       return { message: 'Telemetria desativada.' };
     },
     async revert() {
@@ -381,10 +745,7 @@ const RECOMMENDED = [
       return { message: r.restored ? 'Telemetria restaurada (serviços e políticas revertidos).' : 'Serviços restaurados; políticas não haviam sido alteradas pelo app.' };
     },
     async status() {
-      const s = await scState('DiagTrack');
-      return s === 'STOPPED'
-        ? { level: 'APPLIED', label: 'Aplicado', detail: 'DiagTrack parado' }
-        : { level: 'OFF', label: 'Não aplicado', detail: s ? `DiagTrack: ${s}` : 'Serviço indisponível' };
+      return servicesStatus(['DiagTrack', 'dmwappushservice']);
     }
   },
   {
@@ -400,7 +761,10 @@ const RECOMMENDED = [
       const r = await run(IPCONFIG, ['/flushdns']);
       return r.ok
         ? { message: 'Cache DNS limpo.' }
-        : { message: 'Cache DNS limpo (sem mensagem do sistema).' };
+        : { ok: false, message: 'Não foi possível limpar o cache DNS.' };
+    },
+    async revert() {
+      return { message: 'Ação pontual — não há o que reverter.' };
     },
     async status() {
       return { level: 'NA', label: 'Manutenção', detail: 'Ação pontual — rode novamente quando quiser.' };
@@ -415,15 +779,20 @@ const RECOMMENDED = [
     slow: true, // até ~30min — fora do 1-clique; rode individualmente
     risk: 'LOW',
     evidence: 'Reparo real de arquivos corrompidos. Útil quando o PC já apresenta erros (item 33 da auditoria).',
-    summary: 'sfc /scannow e depois DISM /Online /Cleanup-Image /RestoreHealth. Pode demorar vários minutos.',
+    summary: 'DISM /Online /Cleanup-Image /RestoreHealth e depois sfc /scannow. Pode demorar vários minutos.',
     async apply() {
-      const sfc = await run(SFC, ['/scannow'], { timeout: 900000 });
+      // Ordem recomendada pela Microsoft: DISM repara a imagem primeiro,
+      // depois o SFC usa essa imagem para reparar os arquivos.
       const dism = await run(DISMEXE, ['/Online', '/Cleanup-Image', '/RestoreHealth'], { timeout: 900000 });
+      const sfc = await run(SFC, ['/scannow'], { timeout: 900000 });
       const notes = [
-        sfc.ok ? 'SFC concluído.' : `SFC: ${(sfc.stderr || sfc.stdout).slice(0, 200)}`,
-        dism.ok ? 'DISM concluído.' : `DISM: ${(dism.stderr || dism.stdout).slice(0, 200)}`
+        dism.ok ? 'DISM concluído.' : `DISM: ${(dism.stderr || dism.stdout).slice(0, 200)}`,
+        sfc.ok ? 'SFC concluído.' : `SFC: ${(sfc.stderr || sfc.stdout).slice(0, 200)}`
       ];
-      return { message: notes.join(' ') };
+      return { ok: dism.ok && sfc.ok, message: notes.join(' ') };
+    },
+    async revert() {
+      return { message: 'Reparo de arquivos — não há o que reverter.' };
     },
     async status() {
       return { level: 'NA', label: 'Manutenção', detail: 'Executa sob demanda (pode levar minutos).' };
@@ -440,32 +809,42 @@ const RECOMMENDED = [
     summary: 'DISM /Online /Disable-Feature /FeatureName:recall',
     async apply() {
       // execFile não passa por shell: aspas viram parte do argumento e o DISM
-      // não encontra o recurso. O nome vai puro.
-      const r = await run(DISMEXE, ['/Online', '/Disable-Feature', '/FeatureName:recall'], { timeout: 600000 });
-      if (!r.ok && /0x800f/i.test(r.stdout + r.stderr)) {
-        if (/not.*found|não.*encontrado|unknown feature|0x800f080c/i.test(r.stdout + r.stderr)) {
-          return { message: 'Recurso “recall” não existe nesta versão do Windows — nada a desativar.' };
+      // não encontra o recurso. O nome vai puro. /NoRestart evita o DISM
+      // parar pedindo reinicialização (travaria até o timeout).
+      const r = await run(DISMEXE, ['/Online', '/Disable-Feature', '/FeatureName:Recall', '/NoRestart'], { timeout: 600000 });
+      recallStatusCache = null;
+      if (!r.ok) {
+        if (/0x800f080c|unknown feature|recurso desconhecido|não.*encontrado/i.test(r.stdout + r.stderr)) {
+          return { message: 'Recurso “Recall” não existe nesta versão do Windows — nada a desativar.' };
         }
-        return { message: 'Comando executado; verifique o resultado nas Configurações.' };
+        return { ok: false, message: 'O DISM recusou desativar o Recall. Verifique em Configurações > Privacidade.' };
       }
-      return { message: 'Recall desativado.' };
+      return { message: 'Recall desativado (pode pedir reinicialização para concluir).' };
     },
     async revert() {
-      const r = await run(DISMEXE, ['/Online', '/Enable-Feature', '/FeatureName:recall', '/NoRestart'], { timeout: 600000 });
+      const r = await run(DISMEXE, ['/Online', '/Enable-Feature', '/FeatureName:Recall', '/NoRestart'], { timeout: 600000 });
+      recallStatusCache = null;
       return r.ok
         ? { message: 'Recall reativado.' }
         : { message: 'Reversão tentada — se o recurso não existia aqui, nada muda.' };
     },
     async status() {
-      const r = await run(DISMEXE, ['/Online', '/Get-FeatureInfo', '/FeatureName:recall'], { timeout: 120000 });
-      const m = r.stdout.match(/State\s*:\s*(.+)$/m);
-      const state = m ? m[1].trim() : '';
-      if (/not|desconhecido|unknown/i.test(r.stdout) && r.stdout.includes('0x800f')) {
-        return { level: 'NA', label: 'N/A', detail: 'Recurso não disponível nesta versão.' };
+      // DISM é lento: cache de 60s para a listagem do catálogo não travar.
+      if (recallStatusCache && Date.now() - recallStatusCache.at < 60000) return recallStatusCache.value;
+      const r = await run(DISMEXE, ['/Online', '/Get-FeatureInfo', '/FeatureName:Recall'], { timeout: 120000 });
+      const state = parseDismFeatureState(r.stdout);
+      let value;
+      if (!r.ok && /0x800f080c|unknown feature|recurso desconhecido/i.test(r.stdout + r.stderr)) {
+        value = { level: 'NA', label: 'N/A', detail: 'Recurso não disponível nesta versão.' };
+      } else if (state === 'disabled') {
+        value = { level: 'APPLIED', label: 'Aplicado', detail: 'Recall desligado' };
+      } else if (state === 'enabled') {
+        value = { level: 'OFF', label: 'Não aplicado', detail: 'Recall habilitado' };
+      } else {
+        value = { level: 'OFF', label: 'Não aplicado', detail: 'Não verificado' };
       }
-      return /Disabled/i.test(state)
-        ? { level: 'APPLIED', label: 'Aplicado', detail: 'Recall desligado' }
-        : { level: 'OFF', label: 'Não aplicado', detail: state || 'Não verificado' };
+      recallStatusCache = { at: Date.now(), value };
+      return value;
     }
   },
   {
@@ -478,23 +857,33 @@ const RECOMMENDED = [
     evidence: 'Re-exibe “modo de aumento do processador” e define Agressivo (item 41 da auditoria).',
     summary: 'powercfg -attributes SUB_PROCESSOR PERFBOOSTMODE -ATTRIB_HIDE + valor Agressivo (AC).',
     async apply() {
-      await run(POWERCFG, ['-attributes', 'SUB_PROCESSOR', 'PERFBOOSTMODE', '-ATTRIB_HIDE']);
-      await run(POWERCFG, ['/setacvalueindex', 'scheme_current', 'SUB_PROCESSOR', 'PERFBOOSTMODE', '2']);
+      // Guarda o valor AC anterior para o revert devolver o original
+      // (antes o revert chutava 1 = Ativado, mesmo se o usuário usava outro).
+      const previous = await perfBoostAcValue();
+      const snap = await readStateJson(PERFBOOST_SNAPSHOT);
+      if (!snap && previous != null) await writeStateJson(PERFBOOST_SNAPSHOT, { ac: previous });
+      const unhide = await run(POWERCFG, ['-attributes', 'SUB_PROCESSOR', 'PERFBOOSTMODE', '-ATTRIB_HIDE']);
+      const set = await run(POWERCFG, ['/setacvalueindex', 'scheme_current', 'SUB_PROCESSOR', 'PERFBOOSTMODE', '2']);
       await run(POWERCFG, ['/setactive', 'scheme_current']);
+      if (!set.ok) return { ok: false, message: 'O Windows recusou alterar o modo de boost (requer administrador e CPU compatível).' };
       return { message: 'Boost do processador configurado como Agressivo (AC).' };
     },
     async revert() {
-      // 1 = Ativado (padrão da maioria dos planos); Agressivo era o 2.
-      await run(POWERCFG, ['/setacvalueindex', 'scheme_current', 'SUB_PROCESSOR', 'PERFBOOSTMODE', '1']);
+      const snap = await readStateJson(PERFBOOST_SNAPSHOT);
+      const target = snap && Number.isInteger(snap.ac) ? snap.ac : 1;
+      const set = await run(POWERCFG, ['/setacvalueindex', 'scheme_current', 'SUB_PROCESSOR', 'PERFBOOSTMODE', String(target)]);
       await run(POWERCFG, ['/setactive', 'scheme_current']);
-      return { message: 'Boost do processador voltou a Ativado (padrão).' };
+      if (set.ok) await deleteStateJson(PERFBOOST_SNAPSHOT);
+      return { message: `Boost do processador restaurado para o valor anterior (${target}).` };
     },
     async status() {
-      const r = await run(POWERCFG, ['/getacvalueindex', 'scheme_current', 'SUB_PROCESSOR', 'PERFBOOSTMODE']);
-      const v = (r.stdout || '').trim();
-      return v === '2'
+      // Não existe "powercfg /getacvalueindex" (parâmetro inválido): o valor
+      // atual sai do /query, onde os índices atuais AC/DC vêm em hex.
+      const v = await perfBoostAcValue();
+      if (v == null) return { level: 'OFF', label: 'Não aplicado', detail: 'Padrão (não verificado)' };
+      return v === 2
         ? { level: 'APPLIED', label: 'Aplicado', detail: 'Agressivo (2)' }
-        : { level: 'OFF', label: 'Não aplicado', detail: v ? `Valor atual: ${v}` : 'Padrão' };
+        : { level: 'OFF', label: 'Não aplicado', detail: `Valor atual: ${v}` };
     }
   },
 
@@ -507,21 +896,28 @@ const RECOMMENDED = [
     risk: 'LOW',
     reversible: true,
     evidence: 'BCDEdit define numproc para todos os núcleos. Por padrão o Windows já usa todos; isto garante a configuração (item 4 da auditoria).',
-    summary: 'bcdedit /set numproc 0 (usa todos). Revert: bcdedit /deletevalue numproc.',
+    summary: 'bcdedit /set {current} numproc <nº de processadores lógicos>. Revert: bcdedit /deletevalue numproc.',
     async apply() {
-      const r = await run(BCDEDIT, ['/set', '{current}', 'numproc', '0']);
-      if (!r.ok) return { message: 'Comando executado (pode já estar configurado).' };
-      return { message: 'Núcleos configurados para uso total via BCDEdit. Reinicie.' };
+      // numproc 0 NÃO é um valor válido/documentado (a receita antiga gravava
+      // 0). O equivalente ao msconfig é o número de processadores lógicos.
+      const cores = os.cpus().length;
+      const r = await run(BCDEDIT, ['/set', '{current}', 'numproc', String(cores)]);
+      if (!r.ok) return { ok: false, message: 'O BCDEdit recusou a alteração (requer administrador; Secure Boot pode bloquear).' };
+      return { message: `Boot configurado para ${cores} processadores lógicos via BCDEdit. Reinicie.` };
     },
     async revert() {
-      await run(BCDEDIT, ['/deletevalue', '{current}', 'numproc']);
-      return { message: 'Valor numproc removido (volta ao padrão). Reinicie.' };
+      const r = await run(BCDEDIT, ['/deletevalue', '{current}', 'numproc']);
+      return r.ok
+        ? { message: 'Valor numproc removido (volta ao padrão). Reinicie.' }
+        : { message: 'Não foi possível remover numproc — pode já estar no padrão.' };
     },
     async status() {
       const r = await run(BCDEDIT, ['/enum', '{current}']);
-      return /numproc\s+0/i.test(r.stdout)
-        ? { level: 'APPLIED', label: 'Aplicado', detail: 'numproc = 0 (todos os núcleos)' }
-        : { level: 'OFF', label: 'Não aplicado', detail: 'Padrão do Windows' };
+      const m = r.stdout.match(/numproc\s+(\d+)/i);
+      if (!m) return { level: 'OFF', label: 'Não aplicado', detail: 'Padrão do Windows (já usa todos)' };
+      return Number(m[1]) === os.cpus().length
+        ? { level: 'APPLIED', label: 'Aplicado', detail: `numproc = ${m[1]} (todos os núcleos)` }
+        : { level: 'PARTIAL', label: 'Parcial', detail: `numproc = ${m[1]} de ${os.cpus().length} processadores` };
     }
   },
   guide('bios-settings', 'Ajustes de BIOS/hardware — informações',
@@ -546,17 +942,16 @@ const RECOMMENDED = [
     evidence: 'Ferramenta portátil para visualizar ocupação de disco. Instala via winget (item 16 da auditoria).',
     summary: 'Instala SpaceSniffer via winget. Remove com "Remover".',
     async apply() {
-      const r = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', 'winget install -e --id JeroenK.SpaceSniffer --accept-source-agreements --accept-package-agreements']);
-      if (!r.ok && !/already installed/i.test(r.stdout)) return { message: 'Instalação via winget falhou; baixe manualmente de https://www.uderzo.it/main_products/space_sniffer/' };
-      return { message: 'SpaceSniffer instalado.' };
+      const r = await wingetInstall('UderzoSoftware.SpaceSniffer');
+      if (!r.ok) return { ok: false, message: 'Instalação via winget falhou; baixe manualmente de https://www.uderzo.it/main_products/space_sniffer/' };
+      return { message: r.already ? 'SpaceSniffer já estava instalado.' : 'SpaceSniffer instalado.' };
     },
     async revert() {
-      await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', 'winget uninstall -e --id JeroenK.SpaceSniffer']);
-      return { message: 'SpaceSniffer removido.' };
+      const r = await wingetUninstall('UderzoSoftware.SpaceSniffer');
+      return { message: r.ok ? 'SpaceSniffer removido.' : 'Não foi possível remover o SpaceSniffer via winget.' };
     },
     async status() {
-      const r = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', 'winget list --id JeroenK.SpaceSniffer']);
-      return /JeroenK.SpaceSniffer/i.test(r.stdout)
+      return await wingetInstalled('UderzoSoftware.SpaceSniffer')
         ? { level: 'APPLIED', label: 'Instalado', detail: 'SpaceSniffer presente' }
         : { level: 'OFF', label: 'Não instalado', detail: 'Clique em Aplicar para instalar' };
     }
@@ -572,17 +967,16 @@ const RECOMMENDED = [
     evidence: 'Gerencia prioridade/afinidade de processos automaticamente. Instala via winget (item 20 da auditoria).',
     summary: 'Instala Process Lasso (Bitsum) via winget.',
     async apply() {
-      const r = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', 'winget install -e --id Bitsum.ProcessLasso --accept-source-agreements --accept-package-agreements']);
-      if (!r.ok && !/already installed/i.test(r.stdout)) return { message: 'Instalação via winget falhou; baixe em https://bitsum.com/' };
-      return { message: 'Process Lasso instalado.' };
+      const r = await wingetInstall('BitSum.ProcessLasso');
+      if (!r.ok) return { ok: false, message: 'Instalação via winget falhou; baixe em https://bitsum.com/' };
+      return { message: r.already ? 'Process Lasso já estava instalado.' : 'Process Lasso instalado.' };
     },
     async revert() {
-      await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', 'winget uninstall -e --id Bitsum.ProcessLasso']);
-      return { message: 'Process Lasso removido.' };
+      const r = await wingetUninstall('BitSum.ProcessLasso');
+      return { message: r.ok ? 'Process Lasso removido.' : 'Não foi possível remover o Process Lasso via winget.' };
     },
     async status() {
-      const r = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', 'winget list --id Bitsum.ProcessLasso']);
-      return /Bitsum.ProcessLasso/i.test(r.stdout)
+      return await wingetInstalled('BitSum.ProcessLasso')
         ? { level: 'APPLIED', label: 'Instalado', detail: 'Process Lasso presente' }
         : { level: 'OFF', label: 'Não instalado', detail: 'Clique em Aplicar para instalar' };
     }
@@ -596,22 +990,22 @@ const RECOMMENDED = [
     slow: true, // downloads winget — fora do 1-clique
     reversible: false,
     evidence: 'Visual C++ Runtimes e DirectX End-User Runtime são pré-requisitos reais para jogos. Instala via winget (item 37 da auditoria).',
-    summary: 'Instala todos os VC++ Runtimes (TechPowerUp) e DirectX via winget.',
+    summary: 'Instala todos os VC++ Runtimes (abbodi1406.vcredist) e DirectX via winget.',
     async apply() {
-      const results = [];
-      // VC++ Runtimes AIO
-      const vc = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', 'winget install -e --id TechPowerUp.VisualCppRedistAIO --accept-source-agreements --accept-package-agreements']);
-      results.push(vc.ok ? 'VC++ Runtimes OK' : `VC++: ${vc.stderr?.slice(0,100) || 'falhou'}`);
-      // DirectX
-      const dx = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', 'winget install -e --id Microsoft.DirectX --accept-source-agreements --accept-package-agreements']);
-      results.push(dx.ok ? 'DirectX OK' : `DirectX: ${dx.stderr?.slice(0,100) || 'falhou'}`);
-      return { message: results.join(' | ') };
+      const vc = await wingetInstall('abbodi1406.vcredist');
+      const dx = await wingetInstall('Microsoft.DirectX');
+      const notes = [
+        vc.ok ? 'VC++ Runtimes OK' : 'VC++ Runtimes falhou',
+        dx.ok ? 'DirectX OK' : 'DirectX falhou'
+      ];
+      return { ok: vc.ok && dx.ok, message: notes.join(' | ') };
+    },
+    async revert() {
+      return { message: 'Runtimes são pré-requisitos de jogos — não são removidos pelo app.' };
     },
     async status() {
-      const vc = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', 'winget list --id TechPowerUp.VisualCppRedistAIO']);
-      const dx = await run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', 'winget list --id Microsoft.DirectX']);
-      const hasVC = /TechPowerUp.VisualCppRedistAIO/i.test(vc.stdout);
-      const hasDX = /Microsoft.DirectX/i.test(dx.stdout);
+      const hasVC = await wingetInstalled('abbodi1406.vcredist');
+      const hasDX = await wingetInstalled('Microsoft.DirectX');
       if (hasVC && hasDX) return { level: 'APPLIED', label: 'Instalado', detail: 'VC++ Runtimes + DirectX presentes' };
       if (hasVC || hasDX) return { level: 'PARTIAL', label: 'Parcial', detail: `VC++: ${hasVC ? 'OK' : 'faltando'} | DirectX: ${hasDX ? 'OK' : 'faltando'}` };
       return { level: 'OFF', label: 'Não instalado', detail: 'Clique em Aplicar para instalar' };
@@ -628,27 +1022,42 @@ const RECOMMENDED = [
     evidence: 'Adiciona pacotes de Group Policy ao Windows Home via DISM (item 40 da auditoria).',
     summary: 'Instala pacotes Microsoft-Windows-GroupPolicy via DISM. Revert remove os pacotes.',
     async apply() {
+      const edition = await windowsEditionId();
+      if (editionHasGpedit(edition) || gpeditMscExists()) {
+        return { message: `O gpedit.msc já está disponível nesta edição (${edition || 'Windows'}) — nada a instalar.` };
+      }
       const results = [];
-      for (const base of GPEDIT_PACKAGES) {
+      for (const base of GPEDIT_ALL_PACKAGES) {
         // O DISM não expande curingas em /PackagePath: é preciso o caminho de
-        // um arquivo .mum real. O nome carrega a versão do build (ex.:
-        // ~10.0.22621.1), então resolvemos em disco antes de chamar.
-        const mum = await findPackageMum(base);
-        if (!mum) {
-          results.push(`${base}: não encontrado em servicing\\Packages (pode já estar instalado)`);
+        // um arquivo .mum real. Instalamos a maior versão de cada idioma
+        // (neutro + pt-BR/en-US) e as variantes WOW64, como os scripts
+        // conhecidos — só o pacote neutro pode não bastar no Home.
+        const mums = await findPackageMums(base);
+        if (!mums.length) {
+          results.push(`${base}: não encontrado em servicing\\Packages`);
           continue;
         }
-        const r = await run(DISMEXE, ['/Online', '/Add-Package', `/PackagePath:${mum}`], { timeout: 600000 });
-        results.push(r.ok ? `${base}: OK` : `${base}: ${(r.stderr || r.stdout).slice(0, 120)}`);
+        let okCount = 0;
+        for (const mum of mums) {
+          const r = await run(DISMEXE, ['/Online', '/Add-Package', `/PackagePath:${mum}`, '/NoRestart'], { timeout: 600000 });
+          if (r.ok) okCount++;
+        }
+        results.push(`${base}: ${okCount}/${mums.length} pacotes`);
       }
-      const failed = results.filter((line) => !line.endsWith('OK')).length;
+      const available = gpeditMscExists();
       return {
-        message: results.join(' | '),
-        // Não anunciar sucesso quando o DISM recusou todos os pacotes.
-        ok: failed < GPEDIT_PACKAGES.length
+        ok: available,
+        message: available
+          ? `gpedit.msc ativado. ${results.join(' | ')}`
+          : `O DISM não concluiu a ativação do gpedit.msc. ${results.join(' | ')}`
       };
     },
     async revert() {
+      const edition = await windowsEditionId();
+      if (editionHasGpedit(edition)) {
+        // NUNCA remover os pacotes legítimos de um Pro/Enterprise.
+        return { message: `Edição ${edition} já traz o gpedit.msc de fábrica — nada a remover.` };
+      }
       const list = await run(DISMEXE, ['/Online', '/Get-Packages'], { timeout: 300000 });
       // Nome real do pacote inclui a versão — usar só o nome-base não remove nada.
       const installed = (list.stdout.match(/Microsoft-Windows-GroupPolicy-[^\s:]+/gi) || [])
@@ -659,16 +1068,19 @@ const RECOMMENDED = [
       }
       const removed = [];
       for (const name of installed) {
-        const r = await run(DISMEXE, ['/Online', '/Remove-Package', `/PackageName:${name}`], { timeout: 600000 });
+        const r = await run(DISMEXE, ['/Online', '/Remove-Package', `/PackageName:${name}`, '/NoRestart'], { timeout: 600000 });
         removed.push(r.ok ? name : `${name}: falhou`);
       }
       return { message: `Pacotes de Group Policy removidos: ${removed.join(', ')}.` };
     },
     async status() {
-      const r = await run(DISMEXE, ['/Online', '/Get-Packages'], { timeout: 300000 });
-      return /Microsoft-Windows-GroupPolicy-Client/i.test(r.stdout)
-        ? { level: 'APPLIED', label: 'Disponível', detail: 'Pacotes de Group Policy instalados' }
-        : { level: 'OFF', label: 'Não disponível', detail: 'Execute Aplicar para instalar via DISM' };
+      // Checar o arquivo é instantâneo; o Get-Packages antigo levava dezenas
+      // de segundos a cada abertura do catálogo.
+      if (gpeditMscExists()) {
+        return { level: 'APPLIED', label: 'Disponível', detail: 'gpedit.msc presente' };
+      }
+      const edition = await windowsEditionId();
+      return { level: 'OFF', label: 'Não disponível', detail: `Edição ${edition || 'desconhecida'} — execute Aplicar para instalar via DISM` };
     }
   },
   {
@@ -678,22 +1090,74 @@ const RECOMMENDED = [
     admin: false,
     risk: 'LOW',
     reversible: true,
-    evidence: 'Define launch options do CS2 no Steam via registro: -high -novid -nojoy -fullscreen +fps_max 0 +cl_allow_animated_avatars 0 +battery_saver 0 +engine_low_latency_sleep_after_client_tick 1 +r_drawtracers_firstperson 0 (item 45 da auditoria).',
-    summary: 'Escreve launch options no registro do Steam para CS2 (appid 730).',
+    evidence: 'Define launch options do CS2 no localconfig.vdf do Steam (o registro é ignorado pelo Steam): -high -novid -nojoy -fullscreen +fps_max 0 +cl_allow_animated_avatars 0 +battery_saver 0 +engine_low_latency_sleep_after_client_tick 1 +r_drawtracers_firstperson 0 (item 45 da auditoria).',
+    summary: 'Escreve launch options no localconfig.vdf do Steam para CS2 (appid 730). Feche o Steam antes de aplicar.',
     async apply() {
       const opts = '-high -novid -nojoy -fullscreen +fps_max 0 +cl_allow_animated_avatars 0 +battery_saver 0 +engine_low_latency_sleep_after_client_tick 1 +r_drawtracers_firstperson 0';
-      await regAdd('HKCU\\Software\\Valve\\Steam\\Apps\\730', 'LaunchOptions', 'REG_SZ', opts);
-      return { message: 'Opções de inicialização do CS2 aplicadas. Reinicie o Steam.' };
+      // Com o Steam aberto ele sobrescreve o localconfig.vdf ao sair e a
+      // alteração se perde — melhor recusar com instrução clara.
+      if (await isSteamRunning()) {
+        return { ok: false, message: 'Feche o Steam antes de aplicar (ele sobrescreve as launch options ao sair).' };
+      }
+      const files = await steamLocalConfigFiles();
+      if (!files.length) {
+        return { ok: false, message: 'Steam não encontrado (sem localconfig.vdf) — abra o Steam uma vez e tente de novo.' };
+      }
+      const snapshot = (await readStateJson(CS2_SNAPSHOT)) || {};
+      let changed = 0;
+      for (const file of files) {
+        const content = await fs.promises.readFile(file, 'utf8');
+        const previous = vdfGetLaunchOptions(content, '730');
+        if (previous == null && !vdfAppBlockSpan(content, '730')) continue; // CS2 nunca aberto nesta conta
+        if (!(file in snapshot)) snapshot[file] = previous;
+        const updated = vdfSetLaunchOptions(content, '730', opts);
+        if (updated && updated !== content) {
+          await fs.promises.writeFile(file, updated, 'utf8');
+          changed++;
+        }
+      }
+      await writeStateJson(CS2_SNAPSHOT, snapshot);
+      if (!changed) {
+        return { ok: false, message: 'CS2 não encontrado nas contas do Steam deste PC — abra o jogo uma vez e tente de novo.' };
+      }
+      return { message: 'Opções de inicialização do CS2 aplicadas no Steam.' };
     },
     async revert() {
-      const r = await regDelete('HKCU\\Software\\Valve\\Steam\\Apps\\730', 'LaunchOptions');
-      return { message: r ? 'Launch options do CS2 removidas.' : 'Não foi possível remover as launch options — verifique em Propriedades do jogo no Steam.' };
+      if (await isSteamRunning()) {
+        return { message: 'Feche o Steam antes de reverter (ele sobrescreve as launch options ao sair).' };
+      }
+      const snapshot = await readStateJson(CS2_SNAPSHOT);
+      if (!snapshot || !Object.keys(snapshot).length) {
+        return { message: 'Nada a desfazer (as launch options não foram alteradas pelo app).' };
+      }
+      let restored = 0;
+      for (const [file, previous] of Object.entries(snapshot)) {
+        try {
+          const content = await fs.promises.readFile(file, 'utf8');
+          const updated = vdfSetLaunchOptions(content, '730', previous || '');
+          if (updated) {
+            await fs.promises.writeFile(file, updated, 'utf8');
+            restored++;
+          }
+        } catch {}
+      }
+      await deleteStateJson(CS2_SNAPSHOT);
+      return { message: restored ? 'Launch options do CS2 restauradas ao original.' : 'Não foi possível restaurar as launch options.' };
     },
     async status() {
-      const v = await regStr('HKCU\\Software\\Valve\\Steam\\Apps\\730', 'LaunchOptions');
-      return v && v.includes('engine_low_latency_sleep_after_client_tick')
-        ? { level: 'APPLIED', label: 'Aplicado', detail: 'Launch options otimizadas ativas' }
-        : { level: 'OFF', label: 'Não aplicado', detail: v ? `Atual: ${v}` : 'Padrão do Steam' };
+      const files = await steamLocalConfigFiles();
+      if (!files.length) return { level: 'NA', label: 'N/A', detail: 'Steam não encontrado neste PC.' };
+      for (const file of files) {
+        try {
+          const content = await fs.promises.readFile(file, 'utf8');
+          const v = vdfGetLaunchOptions(content, '730');
+          if (v && v.includes('engine_low_latency_sleep_after_client_tick')) {
+            return { level: 'APPLIED', label: 'Aplicado', detail: 'Launch options otimizadas ativas' };
+          }
+          if (v) return { level: 'OFF', label: 'Não aplicado', detail: `Atual: ${v}` };
+        } catch {}
+      }
+      return { level: 'OFF', label: 'Não aplicado', detail: 'Padrão do Steam' };
     }
   }
 ];
@@ -724,27 +1188,25 @@ const OPTIONAL = [
     summary: 'Desativa: Registro Remoto, Telefonia, Cartão Inteligente e Roteamento & Acesso Remoto.',
     async apply() {
       const targets = ['RemoteRegistry', 'PhoneSvc', 'SCardSvr', 'RemoteAccess'];
-      const applied = [];
-      for (const name of targets) {
-        if (await scState(name)) {
-          await disableService(name);
-          applied.push(name);
-        }
+      const results = [];
+      for (const name of targets) results.push(await disableService(name));
+      const applied = results.filter((r) => r.existed && r.ok).map((r) => r.name);
+      const failed = results.filter((r) => r.existed && !r.ok).map((r) => r.name);
+      if (failed.length) {
+        return { ok: false, message: `Desativados: ${applied.join(', ') || 'nenhum'}. Recusados pelo Windows: ${failed.join(', ')}.` };
       }
       return { message: `Desativados: ${applied.join(', ') || 'nenhum serviço encontrado'}.` };
     },
     async revert() {
-      // Volta a Manual (neutro e seguro); não reinicia serviços remotos sozinho.
+      // Devolve o tipo de início ORIGINAL de cada serviço (snapshot), não um
+      // "Manual" chutado: RemoteRegistry/RemoteAccess nascem Disabled.
       for (const name of ['RemoteRegistry', 'PhoneSvc', 'SCardSvr', 'RemoteAccess']) {
         await enableService(name, 'demand', false);
       }
-      return { message: 'Serviços restaurados para Manual (padrão seguro).' };
+      return { message: 'Serviços restaurados ao tipo de início original.' };
     },
     async status() {
-      const s = await scState('RemoteRegistry');
-      return s === 'STOPPED'
-        ? { level: 'APPLIED', label: 'Aplicado', detail: 'Registro Remoto parado' }
-        : { level: 'OFF', label: 'Não aplicado', detail: s ? `Registro Remoto: ${s}` : 'Serviço indisponível' };
+      return servicesStatus(['RemoteRegistry', 'PhoneSvc', 'SCardSvr', 'RemoteAccess']);
     }
   },
   {
@@ -768,10 +1230,15 @@ const OPTIONAL = [
       return { message: r.restored ? 'Classe Games restaurada ao original.' : 'Nada a desfazer (não foi alterada pelo app).' };
     },
     async status() {
-      const v = await regStr(GAMES_KEY, 'Scheduling Category');
-      return v === 'High'
-        ? { level: 'APPLIED', label: 'Aplicado', detail: 'Scheduling Category = High' }
-        : { level: 'OFF', label: 'Não aplicado', detail: 'Valor padrão' };
+      const gpu = await regHex(GAMES_KEY, 'GPU Priority');
+      const prio = await regHex(GAMES_KEY, 'Priority');
+      const sched = await regStr(GAMES_KEY, 'Scheduling Category');
+      const sfio = await regStr(GAMES_KEY, 'SFIO Priority');
+      const hits = [gpu === 8, prio === 6, sched === 'High', sfio === 'High'].filter(Boolean).length;
+      const detail = `GPU=${gpu ?? 'padrão'} · Priority=${prio ?? 'padrão'} · Scheduling=${sched ?? 'padrão'} · SFIO=${sfio ?? 'padrão'}`;
+      if (hits === 4) return { level: 'APPLIED', label: 'Aplicado', detail };
+      if (hits > 0) return { level: 'PARTIAL', label: 'Parcial', detail };
+      return { level: 'OFF', label: 'Não aplicado', detail };
     }
   },
   {
@@ -800,34 +1267,39 @@ const OPTIONAL = [
   },
   {
     id: 'memory-compression',
-    name: 'Memory Compression (alternar ligado/desligado)',
+    name: 'Desativar Memory Compression',
     category: 'Memória',
     admin: true,
     risk: 'MEDIUM',
     reversible: true,
     evidence: 'Recurso real; só muda resultado em máquinas com pouca RAM. Teste (item 17 da auditoria).',
-    summary: 'Alterna Enable/Disable-MMAgent -mc conforme o estado atual.',
+    summary: 'Disable-MMAgent -mc (revert devolve o estado anterior).',
     async apply() {
       const cur = await currentMemoryCompression();
-      const r = cur
-        ? await ps('Disable-MMAgent -mc')
-        : await ps('Enable-MMAgent -mc');
-      return {
-        message: cur
-          ? 'Compressão de memória desativada. Reinicie para aplicar.'
-          : 'Compressão de memória ativada. Reinicie para aplicar.'
-      };
+      if (cur == null) return { ok: false, message: 'Não foi possível verificar o estado da compressão de memória (Get-MMAgent falhou).' };
+      // Snapshot do estado anterior (primeira captura vence). A receita antiga
+      // ALTERNava o estado: aplicar duas vezes desfazia, e o revert alternava
+      // de novo — impossível saber o resultado.
+      const snap = await readStateJson(MEMCOMP_SNAPSHOT);
+      if (!snap) await writeStateJson(MEMCOMP_SNAPSHOT, { enabled: cur });
+      if (!cur) return { message: 'Compressão de memória já estava desativada.' };
+      const r = await ps('Disable-MMAgent -mc');
+      if (!r.ok) return { ok: false, message: 'O Windows recusou desativar a compressão de memória (requer administrador).' };
+      return { message: 'Compressão de memória desativada. Reinicie para aplicar.' };
     },
     async revert() {
-      // Inverte de novo = volta exatamente ao estado anterior ao Aplicar.
-      const cur = await currentMemoryCompression();
-      if (cur == null) return { message: 'Não foi possível verificar o estado atual.' };
-      await ps(cur ? 'Disable-MMAgent -mc' : 'Enable-MMAgent -mc');
-      return { message: 'Compressão de memória revertida ao estado anterior. Reinicie.' };
+      const snap = await readStateJson(MEMCOMP_SNAPSHOT);
+      if (!snap) return { message: 'Nada a desfazer (não foi alterado pelo app).' };
+      const r = await ps(snap.enabled ? 'Enable-MMAgent -mc' : 'Disable-MMAgent -mc');
+      if (r.ok) await deleteStateJson(MEMCOMP_SNAPSHOT);
+      return { message: `Compressão de memória restaurada para ${snap.enabled ? 'ligada' : 'desligada'} (estado anterior). Reinicie.` };
     },
     async status() {
       const on = await currentMemoryCompression();
-      return { level: 'NA', label: 'Condicional', detail: `Compressão de memória: ${on ? 'Ligada' : 'Desligada'} (padrão do Windows: Ligada)` };
+      if (on == null) return { level: 'NA', label: 'N/A', detail: 'Não foi possível verificar (Get-MMAgent).' };
+      return on
+        ? { level: 'OFF', label: 'Não aplicado', detail: 'Compressão de memória ligada (padrão do Windows)' }
+        : { level: 'APPLIED', label: 'Aplicado', detail: 'Compressão de memória desligada' };
     }
   },
   {
@@ -840,18 +1312,16 @@ const OPTIONAL = [
     evidence: 'Desligar economiza quase nada; ganho desprezível (item 18 da auditoria).',
     summary: 'sc config Ndu start= disabled',
     async apply() {
-      await disableService('Ndu');
-      return { message: 'Ndu desativado.' };
+      const r = await disableService('Ndu');
+      if (r.existed && !r.ok) return { ok: false, message: 'O Windows recusou desativar o Ndu.' };
+      return { message: r.existed ? 'Ndu desativado.' : 'Serviço Ndu não existe nesta edição — nada a fazer.' };
     },
     async revert() {
       await enableService('Ndu', 'demand', false);
-      return { message: 'Ndu restaurado para Manual (padrão).' };
+      return { message: 'Ndu restaurado ao tipo de início original.' };
     },
     async status() {
-      const s = await scState('Ndu');
-      return s === 'STOPPED'
-        ? { level: 'APPLIED', label: 'Aplicado', detail: 'Ndu parado' }
-        : { level: 'OFF', label: 'Não aplicado', detail: s ? `Ndu: ${s}` : 'Serviço indisponível' };
+      return servicesStatus(['Ndu']);
     }
   },
   {
@@ -862,7 +1332,7 @@ const OPTIONAL = [
     risk: 'MEDIUM',
     reversible: true,
     evidence: 'Em Intel/AMD modernos o BIOS/UMA domina a alocação; registro muda pouco ou nada (item 19 da auditoria).',
-    summary: 'Só quando existe GPU integrada (Intel). 512 se tiver 8 GB+ de RAM; senão 128.',
+    summary: 'Só com GPU integrada Intel. 512 se tiver 8 GB+ de RAM; senão 128.',
     condition: (system) => hasIntegratedGpu(system),
     async apply() {
       const ramGB = os.totalmem() / 1024 / 1024 / 1024;
@@ -876,7 +1346,7 @@ const OPTIONAL = [
     },
     async status() {
       const v = await regHex('HKLM\\SOFTWARE\\Intel', 'DedicatedSegmentSize');
-      return v != null
+      return v != null && v > 0
         ? { level: 'APPLIED', label: 'Aplicado', detail: `DedicatedSegmentSize = ${v}` }
         : { level: 'OFF', label: 'Não aplicado', detail: 'Sem valor definido' };
     }
@@ -915,13 +1385,15 @@ const OPTIONAL = [
     evidence: 'Reduz overhead do timer; efeito micro e aumenta consumo em idle. Inofensivo, porém despercebível (item 24 da auditoria).',
     summary: 'bcdedit /set disabledynamictick yes',
     async apply() {
-      const r = await run(BCDEDIT, ['/set', 'disabledynamictick', 'yes']);
-      if (!r.ok) return { message: 'Comando executado. (Não disponível em todos os sistemas.)' };
-      return { message: 'Dynamic tick desativado.' };
+      const r = await run(BCDEDIT, ['/set', '{current}', 'disabledynamictick', 'yes']);
+      if (!r.ok) return { ok: false, message: 'O BCDEdit recusou a alteração (requer administrador; Secure Boot pode bloquear).' };
+      return { message: 'Dynamic tick desativado. Reinicie.' };
     },
     async revert() {
-      await run(BCDEDIT, ['/deletevalue', '{current}', 'disabledynamictick']);
-      return { message: 'Dynamic tick restaurado ao padrão. Reinicie.' };
+      const r = await run(BCDEDIT, ['/deletevalue', '{current}', 'disabledynamictick']);
+      return r.ok
+        ? { message: 'Dynamic tick restaurado ao padrão. Reinicie.' }
+        : { message: 'Não foi possível remover disabledynamictick — pode já estar no padrão.' };
     },
     async status() {
       const r = await run(BCDEDIT, ['/enum', '{current}']);
@@ -982,13 +1454,21 @@ const OPTIONAL = [
     evidence: 'Libera espaço; Prefetch e SoftwareDistribution ficam de fora de propósito (item 31 da auditoria).',
     summary: 'Remove %TEMP% e C:\\Windows\\Temp. Não mexe em Prefetch.',
     async apply() {
+      // Mede o tamanho RECURSIVO antes de apagar (a versão antiga somava só
+      // o Length dos itens de topo — pastas contam 0 — e subestimava tudo).
       const script =
         "[System.Collections.ArrayList]$dirs=@([System.IO.Path]::GetTempPath(),'C:\\Windows\\Temp');$freed=0;" +
-        "foreach($d in $dirs){if(Test-Path $d){Get-ChildItem -Path $d -Force -ErrorAction SilentlyContinue | ForEach-Object { try { $freed+=$_.Length; Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch {} }}};" +
+        "foreach($d in $dirs){if(Test-Path $d){" +
+        "$freed+=(Get-ChildItem -Path $d -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum;" +
+        "Get-ChildItem -Path $d -Force -ErrorAction SilentlyContinue | ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch {} }}};" +
         "[math]::Round($freed/1MB,1)";
       const r = await ps(script, { timeout: 300000 });
+      if (!r.ok) return { ok: false, message: 'A limpeza de temporários falhou.' };
       const freed = (r.stdout || '').trim();
       return { message: `Limpeza concluída${freed ? ` (cerca de ${freed} MB removidos)` : ''}.` };
+    },
+    async revert() {
+      return { message: 'Arquivos temporários removidos não são restauráveis.' };
     },
     async status() {
       return { level: 'NA', label: 'Manutenção', detail: 'Ação pontual — rode quando quiser liberar espaço.' };
@@ -1007,17 +1487,21 @@ const OPTIONAL = [
       await regAdd('HKCU\\Control Panel\\Mouse', 'MouseSpeed', 'REG_SZ', '0');
       await regAdd('HKCU\\Control Panel\\Mouse', 'MouseThreshold1', 'REG_SZ', '0');
       await regAdd('HKCU\\Control Panel\\Mouse', 'MouseThreshold2', 'REG_SZ', '0');
-      return { message: 'Aceleração do mouse desativada.' };
+      return { message: 'Aceleração do mouse desativada. Saia e entre na sessão para aplicar por completo.' };
     },
     async revert() {
       const r = await restorePaths(RP('HKCU\\Control Panel\\Mouse', 'MouseSpeed', 'MouseThreshold1', 'MouseThreshold2'));
       return { message: r.restored ? 'Mouse restaurado ao original.' : 'Nada a desfazer (não foi alterado pelo app).' };
     },
     async status() {
-      const v = await regStr('HKCU\\Control Panel\\Mouse', 'MouseSpeed');
-      return v === '0'
-        ? { level: 'APPLIED', label: 'Aplicado', detail: 'MouseSpeed = 0' }
-        : { level: 'OFF', label: 'Não aplicado', detail: v == null ? 'Padrão' : `MouseSpeed = ${v}` };
+      const speed = await regStr('HKCU\\Control Panel\\Mouse', 'MouseSpeed');
+      const t1 = await regStr('HKCU\\Control Panel\\Mouse', 'MouseThreshold1');
+      const t2 = await regStr('HKCU\\Control Panel\\Mouse', 'MouseThreshold2');
+      const hits = [speed, t1, t2].filter((v) => v === '0').length;
+      const detail = `MouseSpeed=${speed ?? 'padrão'} · Threshold1=${t1 ?? 'padrão'} · Threshold2=${t2 ?? 'padrão'}`;
+      if (hits === 3) return { level: 'APPLIED', label: 'Aplicado', detail };
+      if (hits > 0) return { level: 'PARTIAL', label: 'Parcial', detail };
+      return { level: 'OFF', label: 'Não aplicado', detail };
     }
   },
   guide('winscript', 'WinScript — debloat do Windows',
@@ -1048,20 +1532,28 @@ const OPTIONAL = [
     risk: 'LOW',
     reversible: true,
     evidence: 'Configuração de acessibilidade; sem impacto real perceptível em gameplay (item 44 da auditoria).',
-    summary: 'HKCU\\Control Panel\\Accessibility\\MouseKeys → MouseKeys = 0',
+    summary: 'HKCU\\Control Panel\\Accessibility\\MouseKeys → Flags sem o bit de ativação.',
     async apply() {
-      await regAdd('HKCU\\Control Panel\\Accessibility\\MouseKeys', 'MouseKeys', 'REG_SZ', '0');
+      // O valor real é "Flags" (REG_SZ numérico); o bit 0 (1) liga o
+      // MouseKeys. A receita antiga criava um valor "MouseKeys" que o
+      // Windows ignora — não desligava nada, mas o status dizia "Aplicado".
+      // Flags padrão = 62 (bit 0 desligado). Preservamos os outros bits.
+      const raw = await regStr('HKCU\\Control Panel\\Accessibility\\MouseKeys', 'Flags');
+      const flags = raw != null && /^\d+$/.test(raw) ? parseInt(raw, 10) : 62;
+      await regAdd('HKCU\\Control Panel\\Accessibility\\MouseKeys', 'Flags', 'REG_SZ', String(flags & ~1));
       return { message: 'MouseKeys desativado.' };
     },
     async revert() {
-      const r = await restorePaths(RP('HKCU\\Control Panel\\Accessibility\\MouseKeys', 'MouseKeys'));
+      const r = await restorePaths(RP('HKCU\\Control Panel\\Accessibility\\MouseKeys', 'Flags'));
       return { message: r.restored ? 'MouseKeys restaurado ao original.' : 'Nada a desfazer (não foi alterado pelo app).' };
     },
     async status() {
-      const v = await regStr('HKCU\\Control Panel\\Accessibility\\MouseKeys', 'MouseKeys');
-      return v === '0'
-        ? { level: 'APPLIED', label: 'Aplicado', detail: 'MouseKeys = 0' }
-        : { level: 'OFF', label: 'Não aplicado', detail: v == null ? 'Padrão' : `MouseKeys = ${v}` };
+      const raw = await regStr('HKCU\\Control Panel\\Accessibility\\MouseKeys', 'Flags');
+      const flags = raw != null && /^\d+$/.test(raw) ? parseInt(raw, 10) : null;
+      if (flags == null) return { level: 'APPLIED', label: 'Aplicado', detail: 'MouseKeys desligado (padrão, sem Flags)' };
+      return (flags & 1) === 0
+        ? { level: 'APPLIED', label: 'Aplicado', detail: `MouseKeys desligado (Flags=${flags})` }
+        : { level: 'OFF', label: 'Não aplicado', detail: `MouseKeys ligado (Flags=${flags})` };
     }
   }
 ];
@@ -1070,12 +1562,11 @@ const OPTIONAL = [
 // Memory Compression helper
 // ---------------------------------------------------------------------------
 async function currentMemoryCompression() {
-  try {
-    const r = await ps('Get-MMAgent | Select-Object -ExpandProperty MemoryCompression', { timeout: 30000 });
-    return /true/i.test(r.stdout || '');
-  } catch {
-    return null;
-  }
+  const r = await ps('Get-MMAgent | Select-Object -ExpandProperty MemoryCompression', { timeout: 30000 });
+  if (!r.ok) return null;
+  if (/true/i.test(r.stdout || '')) return true;
+  if (/false/i.test(r.stdout || '')) return false;
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1095,7 +1586,18 @@ module.exports = {
   OPTIONAL,
   ALL,
   getById,
-  // Expostos para teste: resolvem o .mum real do gpedit-enable.
+  // Expostos para teste: parsers puros (saídas localizadas pt-BR/en-US),
+  // resolução do .mum do gpedit-enable e edição do localconfig.vdf do Steam.
   findPackageMum,
-  parsePackageName
+  findPackageMums,
+  parsePackageName,
+  parsePowerSchemes,
+  isUltimateScheme,
+  parseScState,
+  parseScStartType,
+  parseDismFeatureState,
+  parsePerfBoostAc,
+  vdfGetLaunchOptions,
+  vdfSetLaunchOptions,
+  editionHasGpedit
 };

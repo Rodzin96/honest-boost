@@ -195,12 +195,13 @@ function uptime() {
 // Status do Windows (ATIVADO / BLOQUEADO / SENHA)
 // ============================================================
 function windowsStatus() {
-  if (!IS_WIN) return { state: 'offline', 에디션: 'N/A' };
+  if (!IS_WIN) return { state: 'offline', defender: 'N/A', 보안: 'N/A' };
   try {
     const out = execSync('sc query WinDefend', { encoding: 'utf8', windowsHide: true, timeout: 5000 });
     const running = out.includes('RUNNING');
-    return { state: running ? 'ativo' : 'parado', 보안: running ? 'Ativado' : 'Desativado' };
-  } catch { return { state: 'desconhecido', 보안: 'N/A' }; }
+    const statusStr = running ? 'Ativado' : 'Desativado';
+    return { state: running ? 'ativo' : 'parado', defender: statusStr, 보안: statusStr };
+  } catch { return { state: 'desconhecido', defender: 'N/A', 보안: 'N/A' }; }
 }
 
 // ============================================================
@@ -340,10 +341,37 @@ const _slow = {
   net: { rxMBps: 0, txMBps: 0, _rx: 0, _tx: 0, _ts: 0 },
   gpu: { name: 'Desconhecida', vram: 0, usage: 0, usageOk: false, temperature: null, memoryUsed: 0 },
   gpuTemp: null,
-  processes: { count: 0 },
+  processes: { count: 0, items: [] },
   startup: [],
   windows: { state: 'desconhecido', 보안: 'N/A' },
 };
+
+function _parseTasklistCsv(raw) {
+  const items = [];
+  for (const line of String(raw || '').split(/\r?\n/)) {
+    if (!line.trim() || /^INFO:/i.test(line.trim())) continue;
+    const fields = [];
+    let field = '';
+    let quoted = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (quoted && line[i + 1] === '"') { field += '"'; i++; }
+        else quoted = !quoted;
+      } else if (ch === ',' && !quoted) {
+        fields.push(field.trim()); field = '';
+      } else field += ch;
+    }
+    fields.push(field.trim());
+    const name = fields[0];
+    const pid = Number.parseInt(fields[1], 10);
+    const memoryKB = Number.parseInt(String(fields[4] || '').replace(/[^\d]/g, ''), 10);
+    if (!name || !Number.isFinite(pid) || !Number.isFinite(memoryKB)) continue;
+    items.push({ name, pid, memoryKB });
+  }
+  items.sort((a, b) => b.memoryKB - a.memoryKB);
+  return { count: items.length, items: items.slice(0, 40) };
+}
 let _slowInFlight = false;
 let _slowLastOk = 0;
 
@@ -357,18 +385,18 @@ async function _refreshSlow() {
       _runReg(RUN_KEYS[1]),
       _runReg(RUN_KEYS[2]),
       _runAsync(path.join(SYS_ROOT, 'System32', 'sc.exe'), ['query', 'WinDefend']),
-      _runAsync(path.join(SYS_ROOT, 'System32', 'typeperf.exe'), ['-sc', '1', '\\PhysicalDisk(_Total)\\Disk Read Bytes/sec', '\\PhysicalDisk(_Total)\\Disk Write Bytes/sec', '\\Network Interface(*)\\Bytes Received/sec', '\\Network Interface(*)\\Bytes Sent/sec', '\\GPU Engine(*)\\Utilization Percentage'], 20000),
+      _runAsync(path.join(SYS_ROOT, 'System32', 'typeperf.exe'), ['-sc', '1', '\\PhysicalDisk(_Total)\\Disk Read Bytes/sec', '\\PhysicalDisk(_Total)\\Disk Write Bytes/sec', '\\GPU Engine(*)\\Utilization Percentage'], 20000),
       _runAsync('nvidia-smi', ['--query-gpu=temperature.gpu,utilization.gpu', '--format=csv,noheader,nounits'], 8000),
       _psAsync(_cimScript('Win32_OperatingSystem', 'LoadPercentage')),
       _psAsync(_cimScript('Win32_VideoController', 'Name,DriverVersion,AdapterRAM')),
       _psAsync(_cimScript('MSAcpi_ThermalZoneTemperature', 'CurrentTemperature')),
       _psAsync(_cimScript('Win32_LogicalDisk', 'DeviceID,Size,FreeSpace,VolumeName', 'DriveType=3')),
-      _psAsync(`Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Get-NetAdapterStatistics -ErrorAction SilentlyContinue | Select-Object ReceivedBytes,SentBytes | ConvertTo-Csv -NoTypeInformation`),
+      _psAsync(`$r = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1; if ($r) { $n = (Get-NetAdapter -InterfaceIndex $r.InterfaceIndex -ErrorAction SilentlyContinue).Name; if ($n) { Get-NetAdapterStatistics -Name $n -ErrorAction SilentlyContinue | Select-Object ReceivedBytes,SentBytes | ConvertTo-Csv -NoTypeInformation } }`),
     ]);
 
-    // Processos
-    const procLines = tasklist.trim().split('\n').filter(Boolean);
-    if (procLines.length) _slow.processes = { count: procLines.length };
+    // Processos ordenados por memória; a UI não inventa métricas de CPU por processo.
+    const processes = _parseTasklistCsv(tasklist);
+    if (processes.count) _slow.processes = processes;
 
     // Startup: 3 hives independentes (sem && — se uma chave não existe as
     // outras ainda contam). Só sobrescreve com [] se ao menos uma respondeu.
@@ -455,10 +483,10 @@ async function _refreshSlow() {
       if (drives.length) _slow.space = drives;
     } catch {}
 
-    // Rede: typeperf (PDH) é a fonte primária; estatísticas do adaptador
-    // (cumulativas) são fallback quando o PDH não retorna interfaces.
-    // (A versão sync antiga lia receiveBytes de os.networkInterfaces, que não
-    // existe no Node → sempre 0.)
+    // Rede: o adaptador da rota padrão (0.0.0.0/0) é a fonte. Contadores
+    // cumulativos → taxa por delta de tempo. (Antes somávamos todos os
+    // adaptadores via typeperf, incluindo virtuais; e um contador PDH igual a 0
+    // marcava hasNet=true e nunca caía no fallback → tráfego travado em 0.)
     if (!pdh.hasNet) {
       try {
         let rx = 0, tx = 0;
@@ -484,13 +512,42 @@ async function _refreshSlow() {
   }
 }
 
-const SLOW_INTERVAL_MS = 6000;
+/* Cada refresh "lento" sobe 12 processos (5 PowerShell/CIM, tasklist, typeperf,
+ * nvidia-smi, reg×3, sc). Rodar isso a cada 6s custava ~3% de um núcleo o tempo
+ * todo, mesmo com o dashboard reduzido, que não exibe mais gráficos ao vivo.
+ * Agora: 15s por padrão e 4s só quando o usuário abre Monitor/Internet. */
+const SLOW_INTERVAL_MS = 15000;
+const SLOW_INTERVAL_LIVE_MS = 4000;
+let _liveMode = false;
+function _intervalMs() { return _liveMode ? SLOW_INTERVAL_LIVE_MS : SLOW_INTERVAL_MS; }
+function setLiveMode(on) {
+  const next = !!on;
+  if (next === _liveMode) return;
+  _liveMode = next;
+  if (_slowTimer) { clearInterval(_slowTimer); _slowTimer = null; }
+  _kickSlow();
+}
+// Sem pedidos de snapshot por este tempo = janela minimizada/oculta (o renderer
+// para de pollar). Aí a coleta em background se desliga sozinha: nada de subir
+// PowerShell/CIM com o app fora de foco.
+const IDLE_STOP_MS = 30000;
 let _slowTimer = null;
+let _lastSnapshotRequest = Date.now();
 function _kickSlow() {
   if (!IS_WIN) return;
-  const stale = Date.now() - _slowLastOk > SLOW_INTERVAL_MS;
+  const stale = Date.now() - _slowLastOk > _intervalMs();
   if (stale && !_slowInFlight) _refreshSlow();
-  if (!_slowTimer) _slowTimer = setInterval(() => { if (!_slowInFlight) _refreshSlow(); }, SLOW_INTERVAL_MS);
+  if (!_slowTimer) {
+    _slowTimer = setInterval(() => {
+      if (Date.now() - _lastSnapshotRequest > IDLE_STOP_MS) {
+        clearInterval(_slowTimer);
+        _slowTimer = null;
+        return;
+      }
+      if (!_slowInFlight) _refreshSlow();
+    }, _intervalMs());
+    if (_slowTimer.unref) _slowTimer.unref();
+  }
 }
 // Aquece o cache no boot (fire-and-forget, sem bloquear)
 setImmediate(_kickSlow);
@@ -501,6 +558,7 @@ setImmediate(_kickSlow);
 // SLOW: vem do cache atualizado em background a cada 6s.
 // ============================================================
 function systemSnapshot() {
+  _lastSnapshotRequest = Date.now();
   _kickSlow();
   const cpus = os.cpus();
   return {
@@ -527,7 +585,7 @@ function systemSnapshot() {
       type: os.type(),
       release: os.release(),
     },
-    processes: { ..._slow.processes },
+    processes: { ..._slow.processes, items: (_slow.processes.items || []).map((item) => ({ ...item })) },
     startup: _slow.startup.slice(),
     windows: { ..._slow.windows },
     freemem: os.freemem(),
@@ -598,6 +656,7 @@ function tickAndRecord() {
 // ============================================================
 module.exports = {
   systemSnapshot,
+  setLiveMode,
   tickAndRecord,
   history,
   cpuUsage,

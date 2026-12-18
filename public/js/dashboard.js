@@ -29,6 +29,7 @@
     setupLogout();
     setupKeyGeneration();
     setupModal();
+    setupDelegatedActions();
 
     const authInfo = await checkAuth();
     if (!authInfo.authenticated) {
@@ -38,6 +39,7 @@
 
     currentUser = authInfo.user || null;
     updateUI();
+    showEmailVerificationBanner();
     await loadKeys();
     await loadMachines();
     renderUsageFallback();
@@ -45,17 +47,8 @@
   }
 
   function setupTheme() {
-    const saved = localStorage.getItem('hb-theme');
-    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const theme = saved || (prefersDark ? 'dark' : 'light');
-    applyTheme(theme);
-
-    if (themeToggle) {
-      themeToggle.addEventListener('click', () => {
-        const current = document.documentElement.getAttribute('data-theme');
-        applyTheme(current === 'dark' ? 'light' : 'dark');
-      });
-    }
+    // Remodelacao cinematografica: tema escuro unico, sem toggle.
+    applyTheme('dark');
   }
 
   function applyTheme(theme) {
@@ -230,6 +223,37 @@
     setText('stat-optimizations', '—');
   }
 
+  // Contas novas só liberam licença/keys depois de confirmar o e-mail.
+  function showEmailVerificationBanner() {
+    if (!currentUser || currentUser.emailVerified || currentUser.role === 'admin') return;
+    if (document.getElementById('email-verify-banner')) return;
+    const banner = document.createElement('div');
+    banner.id = 'email-verify-banner';
+    banner.className = 'email-verify-banner';
+    banner.setAttribute('role', 'alert');
+    banner.style.cssText = 'display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:16px;padding:14px 16px;border:1px solid #b45309;border-radius:12px;background:rgba(245,158,11,.12);';
+    const text = document.createElement('span');
+    text.textContent = 'Confirme seu e-mail para liberar sua licença e gerar keys. Confira sua caixa de entrada (e o spam).';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Reenviar e-mail de confirmação';
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        const out = await api('/api/resend-verification', { method: 'POST', body: JSON.stringify({}) });
+        text.textContent = out && out.verificationEmailSent
+          ? 'E-mail de confirmação reenviado. O link vale por 24 horas.'
+          : 'Não foi possível reenviar agora. Tente de novo em alguns minutos.';
+      } catch (e) {
+        text.textContent = 'Erro de conexão ao reenviar. Tente de novo.';
+      }
+      btn.disabled = false;
+    });
+    banner.append(text, btn);
+    const host = document.querySelector('main') || document.body;
+    host.prepend(banner);
+  }
+
   async function loadKeys() {
     try {
       const result = await api('/api/keys');
@@ -293,7 +317,7 @@
         '<div class="key-status">',
         '<span class="status-badge ' + escapeHtml(key.status) + '">' + escapeHtml(getStatusLabel(key.status)) + '</span>',
         key.status === 'active'
-          ? '<button class="btn btn-outlined" style="padding:0.55rem 0.85rem;" onclick="revokeKey(\'' + escapeHtml(key.id) + '\')"><span class="material-symbols-rounded" style="font-size:16px;">delete</span></button>'
+          ? '<button class="btn btn-outlined js-revoke-key" data-key-id="' + escapeAttr(String(key.id || '')) + '" style="padding:0.55rem 0.85rem;" title="Revogar key"><span class="material-symbols-rounded" style="font-size:16px;">delete</span></button>'
           : '',
         '</div>',
         '</div>'
@@ -312,7 +336,7 @@
     ].join('');
   }
 
-  window.revokeKey = async function (keyId) {
+  async function revokeKey(keyId) {
     if (!window.confirm('Revogar esta key? O app não poderá mais usá-la.')) return;
 
     try {
@@ -322,7 +346,7 @@
     } catch (e) {
       window.alert('Erro ao revogar key.');
     }
-  };
+  }
 
   function escapeAttr(value) {
     return String(value === null || value === undefined ? '' : value)
@@ -377,7 +401,7 @@
             '</div>',
             '</div>',
             '<div class="key-status">',
-            '<button class="btn btn-outlined" style="padding:0.55rem 0.85rem;" title="Remover dispositivo e liberar vaga" onclick="removeMachine(\'' + escapeAttr(g.ref) + '\',\'' + escapeAttr(m.machine_id) + '\')"><span class="material-symbols-rounded" style="font-size:16px;">delete</span></button>',
+            '<button class="btn btn-outlined js-remove-device" data-key-ref="' + escapeAttr(String(g.ref || '')) + '" data-machine-id="' + escapeAttr(String(m.machine_id || '')) + '" style="padding:0.55rem 0.85rem;" title="Remover dispositivo e liberar vaga"><span class="material-symbols-rounded" style="font-size:16px;">delete</span></button>',
             '</div>',
             '</div>'
           ].join('');
@@ -386,7 +410,7 @@
     }).join('');
   }
 
-  window.removeMachine = async function (keyRef, machineId) {
+  async function removeMachine(keyRef, machineId) {
     if (!window.confirm('Remover este dispositivo? Ele precisará ativar a chave de novo.')) return;
     try {
       const result = await api('/api/machines', {
@@ -398,7 +422,31 @@
     } catch (e) {
       window.alert('Erro ao remover dispositivo.');
     }
-  };
+  }
+
+  // Delegação de eventos: substitui onclick inline, que interpolava dados
+  // vindos do cliente (machine_id/hostname) num literal JS dentro do atributo.
+  // Valores em data-* são decodificados pelo parser e lidos via dataset,
+  // sem nunca virarem código.
+  let delegatedActionsReady = false;
+  function setupDelegatedActions() {
+    if (delegatedActionsReady) return;
+    delegatedActionsReady = true;
+    document.addEventListener('click', function (ev) {
+      var revoke = ev.target.closest ? ev.target.closest('.js-revoke-key') : null;
+      if (revoke) {
+        revokeKey(revoke.dataset.keyId);
+        return;
+      }
+      var remove = ev.target.closest ? ev.target.closest('.js-remove-device') : null;
+      if (remove) {
+        removeMachine(remove.dataset.keyRef, remove.dataset.machineId);
+        return;
+      }
+      var nav = ev.target.closest ? ev.target.closest('.js-nav-panel') : null;
+      if (nav) navigateTo(nav.dataset.panel);
+    });
+  }
 
   function renderUsageFromKeys() {
     const total = keys.length;
@@ -524,5 +572,4 @@
       .replace(/'/g, '&#39;');
   }
 
-  window.navigateTo = navigateTo;
 })();
