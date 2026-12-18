@@ -359,17 +359,15 @@ async function sendVerificationEmail(req, userId, email) {
     'UPDATE users SET email_verify_token = $1, email_verify_expires = $2 WHERE id = $3',
     [hashToken(rawToken), expires, userId]
   );
-  const transport = passwordResetTransport();
-  if (!transport) return false;
+  const { sendEmail, emailConfigured } = require('./src/email');
+  if (!emailConfigured()) return false;
   const baseUrl = (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
   const verifyUrl = `${baseUrl}/api/verify-email?token=${encodeURIComponent(rawToken)}`;
-  await transport.sendMail({
-    from: process.env.SMTP_FROM || process.env.SMTP_USER,
+  return sendEmail({
     to: email,
     subject: 'Confirme seu e-mail — Honest Boost',
     text: `Confirme que este e-mail é seu para liberar sua licença e o dashboard (link válido por 24 horas): ${verifyUrl}`
   });
-  return true;
 }
 
 async function audit(req, action, details) {
@@ -673,25 +671,11 @@ async function webhookHandler(req, res) {
 /* Sends the license to the buyer when SMTP is configured; failures are silent
  * because the key is also available on the success page / dashboard. */
 async function sendLicenseEmail(to, licenseKey, product) {
-  const transport = passwordResetTransport();
-  if (!transport) return;
-  const from = process.env.SMTP_FROM || process.env.SMTP_USER;
-  if (!from) return;
-  await transport.sendMail({
-    from,
+  const { sendEmail } = require('./src/email');
+  await sendEmail({
     to,
     subject: 'Sua licença Honest Boost chegou!',
     text: `Olá!\n\nSua licença do plano ${product.name} está ativa.\n\nChave de licença: ${licenseKey}\n\nPara ativar: baixe o app, abra a tela Autenticação e cole essa chave — pronto, sem criar conta.\n\nGerencie seus dispositivos (limite do plano) em ${process.env.PUBLIC_BASE_URL || 'https://honest-boost.onrender.com'}/dashboard.\n\nHonest Boost`
-  });
-}
-
-function passwordResetTransport() {
-  if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) return null;
-  return nodemailer.createTransport({
-    host: process.env.SMTP_HOST,
-    port: Number(process.env.SMTP_PORT) || 587,
-    secure: Number(process.env.SMTP_PORT) === 465,
-    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
   });
 }
 
@@ -882,7 +866,7 @@ app.post('/api/resend-verification', requireAuth, resendVerificationLimiter, asy
   if (user.email_verified || user.role === 'admin') {
     return res.json({ ok: true, emailVerified: true, alreadyVerified: true });
   }
-  if (!passwordResetTransport()) {
+  if (!require('./src/email').emailConfigured()) {
     return res.status(503).json({ error: 'email_not_configured' });
   }
   const sent = await sendVerificationEmail(req, user.id, user.username);
@@ -913,10 +897,9 @@ app.post('/api/password-reset-request', resetLimiter, asyncRoute(async (req, res
 
   const baseUrl = (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
   const resetUrl = `${baseUrl}/reset.html?token=${encodeURIComponent(rawToken)}`;
-  const transport = passwordResetTransport();
-  if (transport) {
-    await transport.sendMail({
-      from: process.env.SMTP_FROM || process.env.SMTP_USER,
+  const { sendEmail, emailConfigured } = require('./src/email');
+  if (emailConfigured()) {
+    await sendEmail({
       to: email,
       subject: 'Redefinição de senha — Honest Boost',
       text: `Use este link para redefinir sua senha (válido por 1 hora): ${resetUrl}`
