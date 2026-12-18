@@ -1595,11 +1595,13 @@ function aiProviders() {
     // Mesma chave, vários modelos em fallback: se um modelo estiver fora do
     // ar, sem endpoint gratuito para a conta ou só devolver reasoning vazio,
     // o próximo assume. Ids conferidos no catálogo público /v1/models.
+    // Não-reasoning primeiro (resposta limpa, sem vazamento de raciocínio);
+    // o Nemotron (reasoning) fica por último, só como reserva.
     const nvidiaModels = [
+      'google/gemma-3-12b-it',
+      'z-ai/glm-5.3-flash',
       (process.env.NVIDIA_MODEL || '').trim(),
       'nvidia/nemotron-3.5-lightning-30b-a3b',
-      'z-ai/glm-5.3-flash',
-      'google/gemma-3-12b-it',
     ].filter((m, i, arr) => m && arr.indexOf(m) === i);
     for (const model of nvidiaModels) {
       providers.push({
@@ -1711,6 +1713,7 @@ async function aiQuotaRefund(ownerRef) {
 
 const AI_SYSTEM_PROMPT = [
   'Você é o assistente de otimização do Honest Boost, um app de performance para Windows focado em jogos.',
+  'Responda SOMENTE com a resposta final, direto em português brasileiro. Nunca mostre seu raciocínio, processo de pensamento, análise interna ou preâmbulos (em inglês ou qualquer idioma) — nada de listas de análise do pedido ou comentários sobre as instruções.',
   'Responda sempre em português brasileiro, de forma curta, prática e direta: no máximo alguns parágrafos ou uma lista enxuta de ações.',
   'Baseie-se apenas nos dados fornecidos pelo app/usuário. Nunca invente especificações, números, temperaturas, FPS ou resultados que não foram informados; se faltar dado, diga o que falta em uma frase.',
   'Nunca peça dados pessoais (nome, e-mail, CPF, senhas, chaves de licença). Se o usuário enviar algo assim, ignore e não repita.',
@@ -1757,24 +1760,42 @@ function serializeAiContext(context) {
   return text.slice(0, AI_MAX_CONTEXT_CHARS);
 }
 
+/* Remove raciocínio vazado do content: blocos <think>/<thinking>/<reasoning>
+ * e preâmbulos tipo "Here's a thinking process:". Se o texto inteiro for
+ * raciocínio sem resposta final identificável, retorna '' para cair no
+ * próximo modelo — reasoning_content NUNCA é resposta ao usuário. */
+function stripAiReasoning(text) {
+  let out = text
+    .replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(think|thinking|reasoning)>[\s\S]*$/i, '')
+    .trim();
+  const leakStart = /^(here'?s\s+(a|my|the)\s+thinking\s+process|thinking\s+process\s*:|let\s+me\s+think\b|analysis\s*:|racioc[ií]nio\s*:)/i;
+  const leakMarker = /\*\*\s*(analyze|analyse)\s+(the\s+)?(user\s+)?(input|request|data)\b/i;
+  if (leakStart.test(out) || leakMarker.test(out.slice(0, 600))) {
+    // Procura um marcador de resposta final; sem ele, descarta tudo.
+    const finalRe = /(?:^|\n)\s*(?:#{1,3}\s*)?(?:\*\*)?(?:resposta\s+final|final\s+answer|diagn[oó]stico|resumo|conclus[aã]o)(?:\*\*)?\s*:?\s*\n/i;
+    const m = out.match(finalRe);
+    if (!m) return '';
+    out = out.slice(m.index + m[0].length).trim();
+    if (!out || leakStart.test(out)) return '';
+  }
+  return out;
+}
+
 function extractAiText(payload) {
   const choice = payload && Array.isArray(payload.choices) ? payload.choices[0] : null;
   const message = choice && choice.message ? choice.message : null;
   const content = message ? message.content : null;
-  if (typeof content === 'string' && content.trim()) return content.trim();
-  if (Array.isArray(content)) {
-    const joined = content
+  let text = '';
+  if (typeof content === 'string') text = content;
+  else if (Array.isArray(content)) {
+    text = content
       .map((part) => (part && typeof part.text === 'string' ? part.text : ''))
-      .join('')
-      .trim();
-    if (joined) return joined;
+      .join('');
   }
-  // Modelos reasoning (ex.: Nemotron) podem gastar o max_tokens pensando e
-  // devolver content vazio com tudo em reasoning_content. Como último
-  // recurso, aproveita esse texto em vez de declarar a IA indisponível.
-  const reasoning = message ? (message.reasoning_content || message.reasoning) : null;
-  if (typeof reasoning === 'string' && reasoning.trim()) return reasoning.trim();
-  return '';
+  // Só content conta. reasoning_content/reasoning é pensamento interno:
+  // se for só isso, retorna '' e o fallback tenta o próximo modelo.
+  return stripAiReasoning(text.trim());
 }
 
 /* Tenta cada provedor configurado em ordem; timeout, 429 ou qualquer erro
@@ -1880,7 +1901,7 @@ function aiQuotaExceeded(res, quota) {
 
 /* Fluxo comum chat/diagnose: confere configuração → (cache) → reserva cota
  * → provedores com fallback → devolve cota se tudo falhar. */
-async function handleAiRequest(req, res, { messages, maxTokens, cacheHash }) {
+async function handleAiRequest(req, res, { messages, maxTokens, cacheHash, maxChars }) {
   const ownerRef = req.appAuth.ownerRef;
   if (!aiProviders().length) return aiNotConfigured(res);
 
@@ -1914,6 +1935,12 @@ async function handleAiRequest(req, res, { messages, maxTokens, cacheHash }) {
     });
   }
 
+  if (maxChars && result.text.length > maxChars) {
+    // Corta em fronteira de parágrafo/frase para não quebrar no meio.
+    const cut = result.text.slice(0, maxChars);
+    const boundary = Math.max(cut.lastIndexOf('\n\n'), cut.lastIndexOf('. '));
+    result.text = (boundary > maxChars * 0.5 ? cut.slice(0, boundary + 1) : cut).trim() + '…';
+  }
   if (cacheHash) {
     aiDiagnoseCacheSet(cacheHash, { text: result.text, provider: result.provider, model: result.model });
   }
@@ -1978,10 +2005,11 @@ app.post('/api/ai/diagnose', appKeyIpLimiter, requireAppKey, aiOwnerLimiter, asy
         : 'Aponte os principais gargalos e as até 3 ações de maior impacto, em ordem de prioridade.',
     ].join('\n'),
   }];
+  // v2: invalida diagnósticos em cache com raciocínio vazado (pré-correção).
   const cacheHash = crypto.createHash('sha256')
-    .update(contextText + '\n' + question)
+    .update('v2\n' + contextText + '\n' + question)
     .digest('hex');
-  return handleAiRequest(req, res, { messages, maxTokens: 800, cacheHash });
+  return handleAiRequest(req, res, { messages, maxTokens: 800, cacheHash, maxChars: 4000 });
 }));
 
 /* GET /api/ai/status — o desktop consulta para mostrar/esconder a IA e a
