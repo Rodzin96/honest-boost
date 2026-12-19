@@ -61,3 +61,7 @@ desktop/tools/
 nebula-dashboard.html
 *.exe
 *.msi
+
+# Script NSIS do instalador (fonte, nao output de build)
+!desktop/build/
+!desktop/build/installer.nsh

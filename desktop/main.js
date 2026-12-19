@@ -34,6 +34,18 @@ const servicesManager = require('./src/servicesManager');
 const memoryPanel = require('./src/memoryPanel');
 const scanCache = require('./src/scanCache');
 
+// Instância única: abrir o app de novo só traz a janela existente para a
+// frente. Sem isso, duas instâncias (ex.: uma elevada e outra não)
+// disputavam os arquivos e o instalador não conseguia fechar o app.
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    try { showMainWindow(); } catch {}
+  });
+}
+
 // Catálogo/diagnóstico em cache (scanCache): aba abre na hora com o dado
 // fresco; qualquer mutação invalida para o status pós-apply ser real.
 function invalidateCatalog() {
@@ -322,7 +334,18 @@ ipcMain.handle('app:check-updates', async () => {
 ipcMain.handle('app:install-update', async () => {
   try {
     const { autoUpdater } = require('electron-updater');
+    // Fecha de verdade antes de instalar: sem isQuitting, o handler de
+    // close esconderia a janela na bandeja e o instalador encontraria o
+    // app aberto (arquivos travados). Destrói bandeja/janelas e, se algo
+    // segurar o processo, força a saída após o instalador ser lançado.
+    isQuitting = true;
+    try { globalShortcut.unregisterAll(); } catch {}
+    try { if (tray) { tray.destroy(); tray = null; } } catch {}
+    for (const win of BrowserWindow.getAllWindows()) {
+      try { win.removeAllListeners('close'); win.destroy(); } catch {}
+    }
     autoUpdater.quitAndInstall(false, true);
+    setTimeout(() => { try { app.exit(0); } catch {} }, 4000);
     return { ok: true };
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e).slice(0, 200) };
@@ -2422,6 +2445,7 @@ function registerMediaShortcut() {
 }
 
 app.whenReady().then(() => {
+  if (!gotSingleInstanceLock) return;
   createWindow();
   createMenu();
   try { createTray(); } catch {}
@@ -2461,6 +2485,7 @@ app.whenReady().then(() => {
 // na bandeja e o app nunca fecharia de verdade.
 app.on('before-quit', () => {
   isQuitting = true;
+  try { if (tray) { tray.destroy(); tray = null; } } catch {}
   try { globalShortcut.unregisterAll(); } catch {}
   try { gameWatcher.stopWatcher(); } catch {}
   try { mediaControl.shutdown(); } catch {}
