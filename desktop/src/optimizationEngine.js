@@ -6,6 +6,7 @@
 const catalog = require('./catalog');
 const { fullSystemScan } = require('./systemAnalyzer');
 const registry = require('./registry');
+const { friendlyReason } = require('./failureReason');
 
 function isApplicable(recipe) {
   // Convenção real do catalog.js: guias usam kind:'guide' (apply nulo);
@@ -13,22 +14,32 @@ function isApplicable(recipe) {
   return !!recipe && recipe.kind !== 'guide' && typeof recipe.apply === 'function';
 }
 
+// Todo resultado sai daqui com {id, name, status, message} e, em falha,
+// `reason` amigável pt-BR — é o que toast, histórico e IA exibem. Antes
+// vários caminhos retornavam sem `name` e o renderer descartava o resto,
+// então "1 falhou" nunca dizia qual nem por quê.
+function recipeResult(recipe, id, ok, status, message, flags = {}) {
+  const out = { ok, id, name: recipe ? recipe.name : id, status, message, ...flags };
+  if (!ok) out.reason = friendlyReason(message, flags);
+  return out;
+}
+
 async function executeRecipe(id, options = {}) {
   const recipe = catalog.getById(id);
-  if (!recipe) return { ok: false, id, message: 'Otimização não encontrada no catálogo.' };
+  if (!recipe) return recipeResult(null, id, false, 'failed', 'Otimização não encontrada no catálogo.');
 
   if (!isApplicable(recipe)) {
-    return { ok: false, id, manual: true, message: `“${recipe.name}” é um guia/ferramenta externa — aplique manualmente.` };
+    return recipeResult(recipe, id, false, 'skipped', `“${recipe.name}” é um guia/ferramenta externa — aplique manualmente.`, { manual: true });
   }
 
   if (recipe.admin && !options.admin) {
-    return { ok: false, id, admin: true, message: 'Esta otimização requer execução como administrador.' };
+    return recipeResult(recipe, id, false, 'blocked', 'Esta otimização requer execução como administrador.', { admin: true });
   }
 
   // Modo Seguro: bloqueia receitas de risco MEDIUM. É a única diferença entre
   // o modo normal e o seguro, e o motivo é explícito no resultado.
   if (options.safeMode && recipe.risk === 'MEDIUM') {
-    return { ok: false, id, name: recipe.name, safeBlocked: true, message: 'Bloqueada pelo Modo Seguro (risco médio).' };
+    return recipeResult(recipe, id, false, 'blocked', 'Bloqueada pelo Modo Seguro (risco médio).', { safeBlocked: true });
   }
 
   if (recipe.condition) {
@@ -36,12 +47,12 @@ async function executeRecipe(id, options = {}) {
       // applyBatch injeta um único scan compartilhado; chamada isolada escaneia.
       const system = options.system || await fullSystemScan();
       if (!recipe.condition(system)) {
-        return { ok: false, id, skipped: true, message: 'Não aplicável a este hardware/sistema.' };
+        return recipeResult(recipe, id, false, 'skipped', 'Não aplicável a este hardware/sistema.', { skipped: true });
       }
     } catch {
       // Condição não verificável NÃO pode virar apply às cegas (ex.: gravar a
       // chave Intel de VRAM num PC AMD). Pula com motivo explícito.
-      return { ok: false, id, skipped: true, message: 'Não foi possível verificar se esta otimização se aplica a este hardware — pulada por segurança.' };
+      return recipeResult(recipe, id, false, 'skipped', 'Não foi possível verificar se esta otimização se aplica a este hardware — pulada por segurança.', { skipped: true });
     }
   }
 
@@ -50,16 +61,11 @@ async function executeRecipe(id, options = {}) {
     // Uma receita pode reportar falha explícita (ex.: DISM recusou todos os
     // pacotes) — não anunciar sucesso nesse caso.
     if (result.ok === false) {
-      return { ok: false, id, name: recipe.name, message: result.message || 'A otimização não pôde ser aplicada.' };
+      return recipeResult(recipe, id, false, 'failed', result.message || 'A otimização não pôde ser aplicada.');
     }
-    return {
-      ok: true,
-      id,
-      name: recipe.name,
-      message: result.message || 'Otimização aplicada com sucesso.'
-    };
+    return recipeResult(recipe, id, true, 'applied', result.message || 'Otimização aplicada com sucesso.');
   } catch (error) {
-    return { ok: false, id, message: `Falha ao aplicar: ${error.message}` };
+    return recipeResult(recipe, id, false, 'failed', error && error.message ? error.message : String(error));
   }
 }
 
@@ -83,7 +89,7 @@ async function applyBatch(rawIds, options = {}) {
     try {
       sharedSystem = await Promise.race([
         fullSystemScan(),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('scan-timeout')), 120000)),
+        new Promise((_, reject) => { const t = setTimeout(() => reject(new Error('scan-timeout')), 120000); if (t.unref) t.unref(); }),
       ]);
     } catch { sharedSystem = null; }
   }
@@ -91,7 +97,7 @@ async function applyBatch(rawIds, options = {}) {
   for (let i = 0; i < ids.length; i++) {
     if (typeof options.isCancelled === 'function' && options.isCancelled()) {
       for (let j = i; j < ids.length; j++) {
-        results.push({ ok: false, id: ids[j], cancelled: true, message: 'Cancelado pelo usuário.' });
+        results.push(recipeResult(catalog.getById(ids[j]), ids[j], false, 'cancelled', 'Cancelado pelo usuário.', { cancelled: true }));
       }
       break;
     }
@@ -111,6 +117,9 @@ async function applyBatch(rawIds, options = {}) {
     adminBlocked: results.filter(r => !r.ok && r.admin).length,
     skipped: results.filter(r => !r.ok && r.skipped).length,
     safeBlocked: results.filter(r => !r.ok && r.safeBlocked).length,
+    // Falhas já resumidas (nome + motivo) para toast/histórico/IA não
+    // precisarem reinterpretar `results` — e nunca descartarem o motivo.
+    failures: results.filter(r => !r.ok).map(r => ({ id: r.id, name: r.name, status: r.status, reason: r.reason })),
     results
   };
 }

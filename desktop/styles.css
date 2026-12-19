@@ -1337,3 +1337,13 @@ html[data-theme="light"] .hero-pend{color:#92400E}
   .status-strip{border-radius:18px}
   .tabs{border-radius:18px}
 }
+
+/* Falhas de lote com nome+motivo: toast/notificação/histórico multilinha */
+.toast-copy p{white-space:pre-line}
+.mini-row small{white-space:pre-line}
+.hist-detail{margin-top:2px}
+.hist-detail summary{cursor:pointer;font-size:10px;color:var(--ink-4);list-style:none}
+.hist-detail summary::-webkit-details-marker{display:none}
+.hist-detail summary:hover{color:var(--ink-2)}
+.hist-detail small{display:block;margin-top:2px;font-size:10px;color:var(--ink-4);overflow-wrap:anywhere}
+.hist-detail .hist-fail{color:#fca5a5}

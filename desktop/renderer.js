@@ -151,11 +151,44 @@ const licensed = () => !!(S.auth && S.auth.ok);
 const planLabel = (t) => ({ basic: 'Básico', pro: 'Pro', premium: 'Pro', starter: 'Starter', trial: 'Trial' }[String(t || '').toLowerCase()] || (t ? String(t) : '—'));
 
 /* ================= histórico local + log ================= */
-function addHistory(type, label, status = 'success', detail = '') {
-  S.history.unshift({ type, label, status, detail, date: new Date().toISOString() });
+function addHistory(type, label, status = 'success', detail = '', items = null) {
+  const entry = { type, label, status, detail, date: new Date().toISOString() };
+  // Itens por receita {id,name,status,reason?}: é o que permite ao
+  // histórico e à IA dizerem QUAL otimização falhou e por quê.
+  if (Array.isArray(items) && items.length) entry.items = items;
+  S.history.unshift(entry);
   S.history = S.history.slice(0, 200);
   ls.set('hb.history', S.history);
   paintRailBadges();
+}
+/* Resumo de um lote (recomendadas/preset/batch): contagens + falhas com
+ * nome e motivo. Antes só as contagens iam pro toast/histórico e o
+ * detalhe de `res.results` era descartado — "1 falhou" sem dizer qual. */
+function batchSummary(res) {
+  const results = (res && res.results) || [];
+  const failures = (res && res.failures && res.failures.length)
+    ? res.failures
+    : results.filter((x) => !x.ok).map((x) => ({
+      id: x.id, name: x.name || x.id, status: x.status || 'failed',
+      reason: x.reason || x.message || 'O Windows recusou a alteração sem informar o motivo.',
+    }));
+  const appliedNames = results.filter((x) => x.ok).map((x) => x.name || x.id);
+  const items = results.map((x) => (x.ok
+    ? { id: x.id, name: x.name || x.id, status: 'applied' }
+    : { id: x.id, name: x.name || x.id, status: x.status || 'failed', reason: x.reason || x.message || '' }));
+  const failLines = failures.map((f) => `✗ ${f.name} — ${f.reason}`);
+  const detail = [
+    appliedNames.length ? `Aplicadas: ${appliedNames.join(', ')}` : '',
+    ...failLines,
+  ].filter(Boolean).join('\n');
+  const toastBody = (applied, extra = '') => {
+    const head = `${applied} aplicadas${failures.length ? ` · ${failures.length} falharam` : ''}${extra}`;
+    if (!failures.length) return head;
+    const shown = failLines.slice(0, 3).join('\n');
+    const more = failLines.length > 3 ? `\n…e mais ${failLines.length - 3} — detalhe completo em Histórico.` : '';
+    return `${head}\n${shown}${more}`;
+  };
+  return { failures, appliedNames, items, detail, toastBody };
 }
 function logEvent(text, kind = '') {
   S.log.unshift({ at: new Date(), text, kind });
@@ -394,7 +427,8 @@ async function doApply(id, btn) {
     });
     toast('Otimização aplicada', o ? o.name : id, 'success');
   } else {
-    addHistory('apply', o ? o.name : id, 'error', resultError(r, ''));
+    addHistory('apply', o ? o.name : id, 'error', (res && (res.reason || res.message)) || resultError(r, ''),
+      res ? [{ id, name: res.name || (o ? o.name : id), status: res.status || 'failed', reason: res.reason || res.message || '' }] : null);
     toast('Não foi possível aplicar', resultError(r, 'O motor recusou a alteração.'), 'error');
     if (res && res.admin) offerAdmin();
   }
@@ -489,12 +523,13 @@ async function doApplyRecommended(btn) {
   const res = r && r.result;
   if (r && r.ok && res) {
     const appliedIds = res.appliedIds || (res.results || []).filter((x) => x.ok).map((x) => x.id);
-    addHistory('recommended', `Otimização recomendada (${res.applied || appliedIds.length} aplicadas)`, res.failed ? 'error' : 'success');
+    const sum = batchSummary(res);
+    addHistory('recommended', `Otimização recomendada (${res.applied || appliedIds.length} aplicadas${res.failed ? ` · ${res.failed} falharam` : ''})`, res.failed ? 'error' : 'success', sum.detail, sum.items);
     if (!(await registerPerfUndo('Otimização recomendada', before)) && appliedIds.length) {
       Undo.push('Otimização recomendada', () => undoBatch(appliedIds));
     }
     toast(res.cancelled ? 'Otimização cancelada' : 'Otimização concluída',
-      `${res.applied || appliedIds.length} aplicadas${res.failed ? ` · ${res.failed} falharam` : ''}${res.adminBlocked ? ` · ${res.adminBlocked} pedem admin` : ''}`,
+      sum.toastBody(res.applied || appliedIds.length, res.adminBlocked ? ` · ${res.adminBlocked} pedem admin` : ''),
       res.failed ? 'warn' : 'success');
     if (res.adminBlocked) offerAdmin();
   } else toast('Otimização falhou', resultError(r, 'O motor não respondeu.'), 'error');
@@ -517,11 +552,12 @@ async function doApplyPreset(presetId, btn) {
   const res = r && r.result;
   if (r && r.ok && res) {
     S.preset = presetId; ls.set('hb.preset', presetId);
-    addHistory('preset', `Preset ${meta ? meta.name : presetId}`, res.failed ? 'error' : 'success');
+    const sum = batchSummary(res);
+    addHistory('preset', `Preset ${meta ? meta.name : presetId} (${res.applied || 0} aplicadas${res.failed ? ` · ${res.failed} falharam` : ''})`, res.failed ? 'error' : 'success', sum.detail, sum.items);
     if (!(await registerPerfUndo(`Preset ${meta ? meta.name : presetId}`, before)) && res.appliedIds?.length) {
       Undo.push(`Preset ${meta ? meta.name : presetId}`, () => undoBatch(res.appliedIds));
     }
-    toast(`Preset ${meta ? meta.name : presetId} aplicado`, `${res.applied || 0} ajustes${res.failed ? ` · ${res.failed} falharam` : ''}`, res.failed ? 'warn' : 'success');
+    toast(`Preset ${meta ? meta.name : presetId} aplicado`, sum.toastBody(res.applied || 0), res.failed ? 'warn' : 'success');
     if (res.adminBlocked) offerAdmin();
   } else toast('Preset falhou', resultError(r, 'O motor não respondeu.'), 'error');
   await refreshCatalog(true); rerender();
@@ -534,9 +570,10 @@ async function doBatch(ids, label, btn) {
   const res = r && r.result;
   if (r && r.ok && res) {
     const okIds = (res.results || []).filter((x) => x.ok).map((x) => x.id);
-    addHistory('apply', label, res.failed ? 'error' : 'success');
+    const sum = batchSummary(res);
+    addHistory('apply', `${label} (${res.applied || okIds.length} aplicadas${res.failed ? ` · ${res.failed} falharam` : ''})`, res.failed ? 'error' : 'success', sum.detail, sum.items);
     if (okIds.length) Undo.push(label, () => undoBatch(okIds));
-    toast(label, `${res.applied || okIds.length} aplicadas${res.failed ? ` · ${res.failed} falharam` : ''}`, res.failed ? 'warn' : 'success');
+    toast(label, sum.toastBody(res.applied || okIds.length), res.failed ? 'warn' : 'success');
     if (res.adminBlocked) offerAdmin();
   } else toast('Falhou', resultError(r, 'O motor não respondeu.'), 'error');
   await refreshCatalog(true); rerender();
@@ -2230,17 +2267,27 @@ function bindUndoStack(root) {
 }
 SCREENS.history = (el) => {
   const q = (S.cache.histQuery || '').toLowerCase();
-  const list = S.history.filter((h) => !q || `${h.label} ${h.type}`.toLowerCase().includes(q));
+  const list = S.history.filter((h) => !q || `${h.label} ${h.type} ${h.detail || ''} ${(h.items || []).map((i) => `${i.name} ${i.reason || ''}`).join(' ')}`.toLowerCase().includes(q));
   el.innerHTML = `
     ${screenHead('Histórico', 'AUDITORIA LOCAL // DESFAZER EM CADEIA', `
       <button class="btn btn-ghost" id="hist-clear">Limpar histórico</button>`)}
     ${panel('Pilha de Desfazer', undoStackHtml(), { code: 'UNDO' })}
     ${panel('Operações', `
       <input id="hist-search" class="input" type="search" placeholder="Buscar operação…" value="${esc(S.cache.histQuery || '')}" aria-label="Buscar no histórico">
-      <div class="mini-list hist-list">${list.slice(0, 60).map((h) => `
+      <div class="mini-list hist-list">${list.slice(0, 60).map((h) => {
+        const fails = (h.items || []).filter((i) => i.status !== 'applied');
+        const oks = (h.items || []).filter((i) => i.status === 'applied');
+        const expand = (h.items && h.items.length)
+          ? `<details class="hist-detail"><summary>${oks.length} aplicadas${fails.length ? ` · ${fails.length} com problema — ver motivo` : ''}</summary>
+              ${oks.length ? `<small>✓ ${esc(oks.map((i) => i.name).join(', '))}</small>` : ''}
+              ${fails.map((i) => `<small class="hist-fail">✗ <b>${esc(i.name)}</b> — ${esc(i.reason || 'sem motivo registrado')}</small>`).join('')}
+            </details>`
+          : (h.detail ? `<small>${esc(h.detail)}</small>` : '');
+        return `
         <div class="mini-row"><span class="dot ${h.status === 'error' ? 'err' : 'ok'}"></span>
-          <div><b>${esc(h.label)}</b>${h.detail ? `<small>${esc(h.detail)}</small>` : ''}</div>
-          <span class="mono">${esc(fmtDate(h.date))} ${esc(fmtTime(new Date(h.date)))}</span></div>`).join('')
+          <div><b>${esc(h.label)}</b>${expand}</div>
+          <span class="mono">${esc(fmtDate(h.date))} ${esc(fmtTime(new Date(h.date)))}</span></div>`;
+      }).join('')
         || empty('NENHUMA OPERAÇÃO REGISTRADA')}</div>`, { code: 'AUDIT', right: `<span class="mono">${list.length} REGISTROS</span>` })}`;
   const search = $('hist-search');
   search.oninput = () => { S.cache.histQuery = search.value; const pos = search.selectionStart; rerender(); const n = $('hist-search'); n.focus(); n.setSelectionRange(pos, pos); };
@@ -2270,6 +2317,15 @@ function aiContext() {
       totalCatalogo: allOpts().length,
     },
     benchmark: S.cache.bench?.[0] ? { total: S.cache.bench[0].totalScore, cpu: S.cache.bench[0].cpu?.score, ram: S.cache.bench[0].ram?.score, disco: S.cache.bench[0].disk?.score } : null,
+    // Últimas operações COM falhas e motivos: sem isso a IA só podia
+    // responder "os dados não incluem qual operação falhou".
+    ultimasOperacoes: S.history.slice(0, 6).map((h) => ({
+      quando: h.date, operacao: h.label, resultado: h.status === 'error' ? 'com falhas' : 'ok',
+      aplicadas: (h.items || []).filter((i) => i.status === 'applied').map((i) => i.name).slice(0, 15),
+      falhas: (h.items || []).filter((i) => i.status !== 'applied')
+        .map((i) => ({ otimizacao: i.name, motivo: String(i.reason || '').slice(0, 240) })),
+      ...(h.items && h.items.length ? {} : (h.detail ? { detalhe: String(h.detail).slice(0, 300) } : {})),
+    })),
   };
 }
 SCREENS.ai = (el) => {
@@ -2314,7 +2370,7 @@ SCREENS.ai = (el) => {
     await ensureCatalog();
     const r = await call(api.aiChat, {
       messages: S.aiChat.slice(-12),
-      context: S.aiChat.length <= 1 ? aiContext() : undefined,
+      context: aiContext(),
     });
     S.busy.delete('ai');
     const reply = r && (r.text || r.reply);

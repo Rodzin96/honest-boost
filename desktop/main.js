@@ -803,6 +803,14 @@ async function ensureRestorePointBeforeBatch(reason, itemCount) {
 // Auto-Boost por jogo e Modo Torneio — um caminho só, com o mesmo
 // registro no perfHistory (é o que o Desfazer reverte). Quem chama é
 // responsável por assertLicensed() antes (handlers/bandeja/atalho fazem).
+// "9 aplicadas · 1 falhou: Nome — motivo" em vez de só a contagem.
+function batchFailureText(result) {
+  const failures = (result && result.failures) || [];
+  if (!failures.length) return '';
+  const first = failures[0];
+  const rest = failures.length > 1 ? ` (+${failures.length - 1} no Histórico do app)` : '';
+  return ` · ${failures.length} falhou: ${first.name} — ${first.reason}${rest}`;
+}
 async function applyPresetById(presetId, opts = {}) {
   const preset = presets.PRESETS[presetId];
   if (!preset) return { ok: false, error: 'Preset não encontrado.' };
@@ -819,13 +827,13 @@ async function applyPresetById(presetId, opts = {}) {
     const entry = perfHistory.record({
       kind: 'preset',
       label: `Preset: ${preset.name}`,
-      detail: `${applied.length} otimizações${opts.source ? ` (${opts.source})` : ''}`,
+      detail: `${applied.length} otimizações${opts.source ? ` (${opts.source})` : ''}${batchFailureText(result)}`,
       undo: { type: 'recipes', ids: applied },
     });
     historyId = entry.id;
   }
   if (opts.notify !== false) {
-    showNotification('Honest Boost', `Preset "${preset.name}" aplicado — ${result.applied || 0} otimizações.`);
+    showNotification('Honest Boost', `Preset "${preset.name}" aplicado — ${result.applied || 0} otimizações${batchFailureText(result)}`);
   }
   return { ok: true, result: { ...result, preset: preset.name, presetId, appliedIds: applied, historyId, restorePoint } };
 }
@@ -849,7 +857,7 @@ async function applyRecommendedCore(onProgress) {
     if (applied.length) {
       perfHistory.record({
         kind: 'preset', label: 'Boost (recomendadas)',
-        detail: `${applied.length} otimizações`, undo: { type: 'recipes', ids: applied },
+        detail: `${applied.length} otimizações${batchFailureText(result)}`, undo: { type: 'recipes', ids: applied },
       });
     }
     return { ok: true, result: { ...result, cancelled, appliedIds: applied, restorePoint } };
@@ -905,7 +913,7 @@ ipcMain.handle('opt:apply-recommended', async () => {
     const r = await applyRecommendedCore(send);
     invalidateCatalog();
     if (r.ok && !r.result.cancelled) {
-      showNotification('Honest Boost', `${r.result.applied || 0} otimizações recomendadas aplicadas!`);
+      showNotification('Honest Boost', `${r.result.applied || 0} otimizações recomendadas aplicadas${batchFailureText(r.result) || '!'}`);
     }
     return r;
   } catch (e) {
