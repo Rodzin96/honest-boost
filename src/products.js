@@ -16,8 +16,8 @@ const PRODUCTS = {
     features: [
       'Licença vinculada ao seu Windows atual',
       'Faxina profunda no sistema',
-      'Mais FPS na hora',
-      'Mouse e teclado com resposta mais rápida',
+      'IA que diagnostica seu PC e diz o que otimizar primeiro',
+      '33 otimizações validadas, com Desfazer em um clique',
       'Painel simples, sem complicação',
       'Suporte direto no Discord'
     ]
@@ -52,7 +52,7 @@ const PRODUCTS = {
       'Otimização que permanece ativa',
       'Faxina profunda completa',
       'Painel simples e direto',
-      'Input lag reduzido na hora',
+      'Chat com IA com contexto da sua máquina + benchmark antes/depois',
       'Suporte prioritário no Discord'
     ]
   }
