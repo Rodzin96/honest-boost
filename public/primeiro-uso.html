@@ -172,7 +172,7 @@
                         <p>Você pode verificar a autenticidade do arquivo comparando seu <strong>hash SHA256</strong> com o valor oficial abaixo. Se os valores coincidirem, o arquivo é legítimo e não foi adulterado.</p>
                         <div class="hash-box">
                             <strong>Hash oficial (SHA256):</strong><br>
-                            <code id="hash-value">e9e96511bc5ea4b3dd9beedc91fc412842a62989fbc39d0c5ed02794b0317839</code>
+                            <code id="hash-value">carregando…</code>
                         </div>
                     </div>
                 </div>
@@ -227,7 +227,7 @@
                         <div class="hash-box">
                             Get-FileHash -Path "C:\Caminho\Para\HonestBoostSetup.exe" -Algorithm SHA256
                         </div>
-                        <p style="margin-top: 0.5rem;">O resultado deve ser: <code>e9e96511bc5ea4b3dd9beedc91fc412842a62989fbc39d0c5ed02794b0317839</code></p>
+                        <p style="margin-top: 0.5rem;">O resultado deve ser: <code id="hash-value-2">carregando…</code></p>
                     </div>
                 </div>
             </div>
@@ -246,5 +246,22 @@
     </main>
 
     <script src="/js/hb.js" defer></script>
+    <script>
+        // Hash oficial: mesma fonte da página de download (/api/security/report
+        // ← INSTALLER_SHA256 no backend). Sem valor fixo no HTML.
+        (function () {
+            var els = [document.getElementById('hash-value'), document.getElementById('hash-value-2')];
+            function setHash(text) { els.forEach(function (el) { if (el) el.textContent = text; }); }
+            fetch('/api/security/report', { credentials: 'same-origin' })
+                .then(function (r) { return r.json(); })
+                .then(function (out) {
+                    setHash(out && out.sha256 ? out.sha256
+                        : 'indisponível no momento — confira na página de download');
+                })
+                .catch(function () {
+                    setHash('indisponível no momento — confira na página de download');
+                });
+        })();
+    </script>
 </body>
 </html>

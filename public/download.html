@@ -100,13 +100,13 @@
             <section class="security-note">
                 <h2>Verificação de segurança</h2>
                 <p>Confira que o instalador é o oficial antes de executar: compare o hash do arquivo baixado com o publicado na Release e veja o laudo no VirusTotal.</p>
-                <!-- Atualizar HASH + VERSÃO a cada release (ver Assets no GitHub) -->
+                <!-- Hash vem do backend (/api/security/report, INSTALLER_SHA256): fonte unica, sem valor fixo no HTML -->
                 <div class="verify-box">
                     <div class="verify-row">
                         <span class="material-symbols-rounded">fingerprint</span>
                         <div>
                             <div class="verify-label">SHA256 oficial — <span id="official-filename">instalador atual</span></div>
-                            <code class="verify-hash" id="official-hash">e3838f7885d39a6699535f59bf4d6e50a36e984daf3e588c4b7803956a872e88</code>
+                            <code class="verify-hash" id="official-hash">carregando…</code>
                         </div>
                         <button class="btn btn-outlined" id="copy-hash-btn" type="button">
                             <span class="material-symbols-rounded">content_copy</span>
@@ -165,10 +165,8 @@
                 .then(function (r) { return r.json(); })
                 .then(function (out) {
                     if (out && out.version && verEl) verEl.textContent = 'v' + out.version;
-                    if (out && out.sha256) {
-                        var h = document.getElementById('official-hash');
-                        if (h) h.textContent = out.sha256;
-                    }
+                    var h = document.getElementById('official-hash');
+                    if (h) h.textContent = (out && out.sha256) ? out.sha256 : 'indisponível no momento — confira na Release oficial no GitHub';
                     if (out && out.filename) {
                         var fn = document.getElementById('official-filename');
                         if (fn) fn.textContent = out.filename;
